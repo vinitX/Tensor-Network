@@ -1,0 +1,208 @@
+"""Independent tensor-network benchmarks with TeNPy and YASTN."""
+
+from itertools import combinations
+from math import isfinite
+from numbers import Integral
+from time import perf_counter
+
+import numpy as np
+
+from .models import Heisenberg2D, Site, SiteOrder
+from .result import GroundStateResult
+
+
+def solve_tenpy(
+    model: Heisenberg2D,
+    *,
+    bond_dim: int = 32,
+    cutoff: float = 1e-10,
+    max_sweeps: int = 12,
+    tolerance: float = 1e-8,
+    order: SiteOrder = "snake",
+    seed: int = 0,
+) -> GroundStateResult:
+    """Run U(1)-symmetric two-site DMRG on the flattened lattice.
+
+    The conserved total S^z sector is 0 for even N and +1/2 for odd N.
+    The seed controls the initial product configuration in that sector.
+    """
+    if model.n_sites < 3:
+        raise ValueError("TeNPy two-site DMRG requires at least three sites")
+    _validate_positive_integers(bond_dim=bond_dim, max_sweeps=max_sweeps)
+    if not isfinite(cutoff) or cutoff < 0 or not isfinite(tolerance) or tolerance <= 0:
+        raise ValueError("cutoff must be nonnegative and tolerance must be positive, both finite")
+    sites = model.ordered_sites(order)
+
+    try:
+        from tenpy.algorithms.dmrg import TwoSiteDMRGEngine
+        from tenpy.models.lattice import Chain
+        from tenpy.models.model import CouplingModel, MPOModel
+        from tenpy.networks.mps import MPS
+        from tenpy.networks.site import SpinHalfSite
+    except ModuleNotFoundError as error:
+        if error.name != "tenpy":
+            raise
+        raise ImportError("Run python -m pip install '.[tenpy]' from the repository root") from error
+
+    start = perf_counter()
+    indices = {site: i for i, site in enumerate(sites)}
+    spin = SpinHalfSite(conserve="Sz")
+    chain = Chain(model.n_sites, spin, bc="open", bc_MPS="finite")
+    exchanges = CouplingModel(chain)
+    for a, b, coupling in model.bonds:
+        i, j = sorted((indices[a], indices[b]))
+        exchanges.add_coupling_term(coupling, i, j, "Sz", "Sz")
+        exchanges.add_coupling_term(coupling / 2, i, j, "Sp", "Sm", plus_hc=True)
+    hamiltonian = MPOModel(chain, exchanges.calc_H_MPO(tol_zero=0.0))
+
+    n_down = model.n_sites // 2
+    labels = ["up"] * (model.n_sites - n_down) + ["down"] * n_down
+    product = np.random.default_rng(seed).permutation(labels).tolist()
+    initial = MPS.from_product_state(
+        chain.mps_sites(), product, bc=chain.bc_MPS, unit_cell_width=chain.mps_unit_cell_width
+    )
+    engine = TwoSiteDMRGEngine(
+        initial,
+        hamiltonian,
+        {
+            "mixer": True,
+            "max_sweeps": max_sweeps,
+            "min_sweeps": 2,
+            "max_E_err": tolerance,
+            "trunc_params": {"chi_max": bond_dim, "svd_min": cutoff},
+        },
+    )
+    _, state = engine.run()
+    energy = float(np.real_if_close(hamiltonian.H_MPO.expectation_value(state)))
+    return GroundStateResult(
+        method="tenpy",
+        energy=energy,
+        n_sites=model.n_sites,
+        elapsed_seconds=perf_counter() - start,
+        state=state,
+        site_order=sites,
+        converged=bool(engine.is_converged()),
+    )
+
+
+def tenpy_spin_correlations(state) -> np.ndarray:
+    """Return the spin-dot-spin correlation matrix in the MPS site order."""
+    zz = state.correlation_function("Sz", "Sz", hermitian=True)
+    pm = state.correlation_function("Sp", "Sm", hermitian=True)
+    correlations = np.asarray((zz + pm).real)
+    np.fill_diagonal(correlations, 0.75)
+    return correlations
+
+
+def solve_yastn(
+    model: Heisenberg2D,
+    *,
+    bond_dim: int = 2,
+    boundary_bond_dim: int = 16,
+    steps_per_tau: int = 6,
+    taus: tuple[float, ...] = (0.3, 0.1, 0.03, 0.01),
+    seed: int = 0,
+) -> GroundStateResult:
+    """Evolve a finite PEPS with neighborhood tensor updates in YASTN.
+
+    Diagonal exchanges use a gate spanning a two-edge path. Energy is
+    estimated with a separate boundary-MPS bond cap on the final state.
+    """
+    if min(model.rows, model.cols) < 2:
+        raise ValueError("YASTN PEPS requires at least two rows and two columns")
+    _validate_positive_integers(
+        bond_dim=bond_dim, boundary_bond_dim=boundary_bond_dim, steps_per_tau=steps_per_tau
+    )
+    if not taus or any(not isfinite(tau) or tau <= 0 for tau in taus):
+        raise ValueError("taus must contain finite positive time steps")
+    spin, fpeps = _yastn_spin_api()
+
+    start = perf_counter()
+    geometry = fpeps.SquareLattice(dims=(model.rows, model.cols), boundary="obc")
+    up, down = spin.vec_z(1), spin.vec_z(-1)
+    angles = np.random.default_rng(seed).normal(scale=0.25, size=model.n_sites)
+    vectors = {}
+    for (row, col), angle in zip(model.sites, angles):
+        first, second = (up, down) if (row + col) % 2 == 0 else (down, up)
+        vectors[row, col] = np.cos(angle) * first + np.sin(angle) * second
+    state = fpeps.product_peps(geometry, vectors)
+    environment = fpeps.EnvNTU(state, which="NN")
+    truncation = {"D_total": bond_dim, "tol": 1e-12}
+    spin_ops = (spin.I(), spin.sz(), spin.sp(), spin.sm())
+    for tau in taus:
+        local_gates = {
+            coupling: fpeps.gates.gate_nn_Heisenberg(coupling, tau / 2, *spin_ops).G
+            for coupling in {coupling for _, _, coupling in model.bonds}
+        }
+        gates = []
+        for a, b, coupling in model.bonds:
+            path = (a, b) if a[0] == b[0] or a[1] == b[1] else (a, (a[0], b[1]), b)
+            gates.append(fpeps.Gate(local_gates[coupling], path))
+        symmetric_gates = gates + gates[::-1]
+        for _ in range(steps_per_tau):
+            fpeps.evolution_step_(
+                environment,
+                symmetric_gates,
+                opts_svd=truncation,
+                initialization="SVD",
+                pinv_cutoffs=(1e-12, 1e-9),
+                max_iter=4,
+            )
+
+    pairs = [(a, b) for a, b, _ in model.bonds]
+    correlations = _yastn_pair_correlations(state, pairs, boundary_bond_dim, spin, fpeps)
+    energy = sum(coupling * correlations[a, b] for a, b, coupling in model.bonds)
+    if not isfinite(energy):
+        raise FloatingPointError("YASTN returned a non-finite energy")
+    return GroundStateResult(
+        method="yastn",
+        energy=energy,
+        n_sites=model.n_sites,
+        elapsed_seconds=perf_counter() - start,
+        state=state,
+        site_order=model.sites,
+    )
+
+
+def yastn_spin_correlations(state, site_order: tuple[Site, ...], boundary_bond_dim: int) -> np.ndarray:
+    """Return the boundary-contracted spin-dot-spin correlation matrix."""
+    spin, fpeps = _yastn_spin_api()
+    _validate_positive_integers(boundary_bond_dim=boundary_bond_dim)
+    indices = {site: i for i, site in enumerate(site_order)}
+    pairs = list(combinations(sorted(site_order), 2))
+    measured = _yastn_pair_correlations(state, pairs, boundary_bond_dim, spin, fpeps)
+    correlations = np.eye(len(site_order)) * 0.75
+    for (a, b), value in measured.items():
+        i, j = indices[a], indices[b]
+        correlations[i, j] = correlations[j, i] = value
+    return correlations
+
+
+def _yastn_pair_correlations(state, pairs, boundary_bond_dim, spin, fpeps):
+    truncation = {"D_total": boundary_bond_dim, "tol": 1e-12}
+    boundary = fpeps.EnvBoundaryMPS(state, truncation, setup="tb")
+    opts = {"pairs": pairs, "dirn": "h", "opts_svd": truncation}
+    xx = boundary.measure_2site(spin.sx(), spin.sx(), **opts)
+    minus_yy = boundary.measure_2site(spin.isy(), spin.isy(), **opts)
+    zz = boundary.measure_2site(spin.sz(), spin.sz(), **opts)
+    return {pair: float(np.real_if_close(xx[pair] - minus_yy[pair] + zz[pair])) for pair in pairs}
+
+
+def _yastn_spin_api():
+    try:
+        from yastn.operators import Spin12
+        from yastn.tn import fpeps
+    except ModuleNotFoundError as error:
+        if error.name != "yastn":
+            raise
+        raise ImportError(
+            "Install YASTN v2.0 with python -m pip install "
+            "'yastn @ git+https://github.com/yastn/yastn.git@f006becc09fc76baeed4dee2536e349b73a2ca97'"
+        ) from error
+    return Spin12(sym="dense", backend="np"), fpeps
+
+
+def _validate_positive_integers(**parameters: int) -> None:
+    for name, value in parameters.items():
+        if isinstance(value, bool) or not isinstance(value, Integral) or value < 1:
+            raise ValueError(f"{name} must be a positive integer")

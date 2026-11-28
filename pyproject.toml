@@ -10,6 +10,11 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["networkx>=3", "numpy", "scipy", "quimb>=1.16.0,<2"]
 
+[project.optional-dependencies]
+tenpy = ["physics-tenpy>=1.1.1,<2"]
+netket = ["netket>=3.23,<4"]
+qiskit = ["qiskit>=2.6,<3"]
+
 [project.scripts]
 spin-benchmark = "tensor_network.benchmark:main"
 

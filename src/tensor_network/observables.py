@@ -1,12 +1,88 @@
 """Magnetic correlations of spin-1/2 ground states."""
 
+from collections.abc import Sequence
 from itertools import combinations
-from math import cos, isfinite, pi
+from math import pi
 
 import numpy as np
 import quimb as qu
 
+from .peps_measurement import _boundary_expectation
 from .result import GroundStateResult
+
+
+def spin_correlations(
+    result: GroundStateResult,
+    *,
+    boundary_bond_dim: int = 16,
+) -> np.ndarray:
+    """Return the spin-dot-spin matrix in the result's 2D vertex order.
+
+    The diagonal is 3/4 for spin 1/2. PEPS estimates use the specified
+    boundary bond cap. All-pairs measurements can be expensive.
+    """
+    n = result.n_sites
+    if np.shape(result.site_order) != (n, 2):
+        raise ValueError("spin correlations require (row, column) vertex spins")
+
+    state = result.state
+    if result.method == "tenpy":
+        from .external_tn import tenpy_spin_correlations
+
+        return tenpy_spin_correlations(state)
+    if result.method == "yastn":
+        from .external_tn import yastn_spin_correlations
+
+        return yastn_spin_correlations(state, result.site_order, boundary_bond_dim)
+    if result.method == "netket":
+        from .comparison import netket_spin_correlations
+
+        return netket_spin_correlations(state)
+
+    exchange = qu.ham_heis(2, cyclic=False)
+    pairs = tuple(combinations(range(n), 2))
+    if result.method in ("exact", "qiskit"):
+        dims = [2] * n
+        values = {pair: np.trace(exchange @ qu.ptr(state, dims, pair)) for pair in pairs}
+    elif result.method == "mps":
+        terms = dict.fromkeys(pairs, exchange)
+        values = state.compute_local_expectation(
+            terms, normalized=True, return_all=True, optimize="greedy"
+        )
+    elif result.method in ("peps", "peps-full"):
+        sites = result.site_order
+        coordinate_pairs = tuple((sites[i], sites[j]) for i, j in pairs)
+        coordinate_values = _boundary_expectation(
+            state,
+            dict.fromkeys(coordinate_pairs, exchange),
+            boundary_bond_dim,
+            return_all=True,
+        )
+        values = {pair: coordinate_values[key] for pair, key in zip(pairs, coordinate_pairs)}
+    else:
+        raise ValueError(f"unsupported ground-state method {result.method!r}")
+
+    correlations = 0.75 * np.eye(n)
+    for (i, j), value in values.items():
+        correlations[i, j] = correlations[j, i] = float(np.real_if_close(value))
+    return correlations
+
+
+def magnetic_orders_squared(
+    result: GroundStateResult,
+    wavevectors: Sequence[tuple[float, float]],
+    *,
+    boundary_bond_dim: int = 16,
+) -> np.ndarray:
+    """Return S(q)/N at each wavevector using a single correlation measurement."""
+    momenta = np.asarray(wavevectors, dtype=float)
+    if momenta.ndim != 2 or momenta.shape[1] != 2 or not np.isfinite(momenta).all():
+        raise ValueError("wavevectors must be a sequence of finite (row, column) pairs")
+
+    correlations = spin_correlations(result, boundary_bond_dim=boundary_bond_dim)
+    sites = np.asarray(result.site_order, dtype=float)
+    phases = np.exp(1j * (sites @ momenta.T))
+    return np.einsum("im,ij,jm->m", phases.conj(), correlations, phases).real / result.n_sites**2
 
 
 def magnetic_order_squared(
@@ -15,48 +91,5 @@ def magnetic_order_squared(
     *,
     boundary_bond_dim: int = 16,
 ) -> float:
-    """Return S(q)/N using all spin-dot-spin correlations and self terms.
-
-    Wavevector components follow the lattice's (row, column) convention.
-    Use (pi, pi) for Néel order and (pi, 0) or (0, pi) for stripe order.
-    The PEPS estimate uses a boundary contraction with the given bond cap.
-    Measuring all pairs can be expensive on large lattices.
-    """
-    q_row, q_col = wavevector
-    if not (isfinite(q_row) and isfinite(q_col)):
-        raise ValueError("wavevector components must be finite")
-
-    n = result.n_sites
-    state = result.state
-    exchange = qu.ham_heis(2, cyclic=False)
-    weights = {}
-    for i, j in combinations(range(n), 2):
-        row_a, col_a = result.site_order[i]
-        row_b, col_b = result.site_order[j]
-        weights[i, j] = cos(q_row * (row_a - row_b) + q_col * (col_a - col_b))
-
-    if result.method == "exact":
-        total = sum(
-            weight * np.trace(exchange @ qu.ptr(state, [2] * n, (i, j)))
-            for (i, j), weight in weights.items()
-        )
-    elif result.method == "mps":
-        terms = {pair: weight * exchange for pair, weight in weights.items()}
-        total = state.compute_local_expectation(terms, normalized=True, optimize="greedy")
-    elif result.method == "peps":
-        terms = {
-            (result.site_order[i], result.site_order[j]): weight * exchange
-            for (i, j), weight in weights.items()
-        }
-        total = state.compute_local_expectation(
-            terms,
-            max_bond=boundary_bond_dim,
-            cutoff=0.0,
-            normalized=True,
-            contract_optimize="greedy",
-        )
-    else:
-        raise ValueError(f"unsupported ground-state method {result.method!r}")
-
-    # S·S is 3/4 on one spin-1/2 site; distinct pairs occur twice in S(q).
-    return float(np.real_if_close(0.75 * n + 2 * total)) / n**2
+    """Return S(q)/N at (pi, pi) for Néel order or a supplied wavevector."""
+    return float(magnetic_orders_squared(result, (wavevector,), boundary_bond_dim=boundary_bond_dim)[0])

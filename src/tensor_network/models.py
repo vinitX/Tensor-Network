@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from math import isfinite
 from numbers import Integral
-from typing import Literal
+from typing import Hashable, Literal, Protocol
 
 import quimb.operator as qop
 import quimb.tensor as qtn
@@ -12,6 +12,22 @@ from scipy.sparse import csr_matrix
 
 Site = tuple[int, int]
 SiteOrder = Literal["row-major", "snake"]
+
+
+class SpinHamiltonian(Protocol):
+    """Model representations required by the exact and flattened MPS solvers."""
+
+    @property
+    def n_sites(self) -> int: ...
+
+    @property
+    def sites(self) -> tuple[Hashable, ...]: ...
+
+    def ordered_sites(self, order: SiteOrder = "snake") -> tuple[Hashable, ...]: ...
+
+    def sparse_hamiltonian(self, order: SiteOrder = "row-major") -> csr_matrix: ...
+
+    def mpo_hamiltonian(self, order: SiteOrder = "snake") -> qtn.MatrixProductOperator: ...
 
 
 @dataclass(frozen=True)

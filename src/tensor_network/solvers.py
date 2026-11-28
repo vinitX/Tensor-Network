@@ -9,14 +9,14 @@ import numpy as np
 import quimb.tensor as qtn
 from scipy.sparse.linalg import eigsh
 
-from .models import Heisenberg2D, SiteOrder
+from .models import SiteOrder, SpinHamiltonian
 from .result import GroundStateResult
 
 
 def solve_exact(
-    model: Heisenberg2D, *, max_sites: int = 16, seed: int = 0
+    model: SpinHamiltonian, *, max_sites: int = 16, seed: int = 0
 ) -> GroundStateResult:
-    """Solve in the full spin basis, returning a row-major state vector."""
+    """Solve in the full spin basis in the model's row-major site order."""
     if isinstance(max_sites, bool) or not isinstance(max_sites, Integral) or max_sites < 2:
         raise ValueError("max_sites must be an integer of at least two")
     if model.n_sites > max_sites:
@@ -38,7 +38,7 @@ def solve_exact(
 
 
 def solve_mps(
-    model: Heisenberg2D,
+    model: SpinHamiltonian,
     *,
     bond_dims: Sequence[int] = (8, 16, 32),
     cutoff: float = 1e-10,
