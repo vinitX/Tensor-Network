@@ -5,6 +5,7 @@ from .external_tn import solve_tenpy, solve_yastn
 from .models import Heisenberg2D, SpinHamiltonian
 from .observables import magnetic_order_squared, magnetic_orders_squared, spin_correlations
 from .peps import solve_peps
+from .peps_gpu import solve_peps_cuda
 from .peps_measurement import PEPSEnergyMeasurement, measure_peps_energy
 from .result import GroundStateResult
 from .solvers import solve_exact, solve_mps
@@ -24,6 +25,7 @@ __all__ = [
     "solve_mps",
     "solve_netket",
     "solve_peps",
+    "solve_peps_cuda",
     "solve_qiskit",
     "solve_tenpy",
     "solve_yastn",

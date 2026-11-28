@@ -30,7 +30,7 @@ def spin_correlations(
         from .external_tn import tenpy_spin_correlations
 
         return tenpy_spin_correlations(state)
-    if result.method == "yastn":
+    if result.method in ("yastn", "yastn-cuda"):
         from .external_tn import yastn_spin_correlations
 
         return yastn_spin_correlations(state, result.site_order, boundary_bond_dim)
@@ -49,7 +49,7 @@ def spin_correlations(
         values = state.compute_local_expectation(
             terms, normalized=True, return_all=True, optimize="greedy"
         )
-    elif result.method in ("peps", "peps-full"):
+    elif result.method in ("peps", "peps-full", "peps-cuda"):
         sites = result.site_order
         coordinate_pairs = tuple((sites[i], sites[j]) for i, j in pairs)
         coordinate_values = _boundary_expectation(

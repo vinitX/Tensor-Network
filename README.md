@@ -23,6 +23,7 @@ Wall times are medians of three consecutive Windows Python launches on an Intel 
 
 ## Other highlights
 
+- **Scaling and CUDA.** Size and solver-budget sweeps cover MPS, PEPS, neural states, and circuits. Quimb Simple Update and YASTN NTU also run on CUDA. [Scaling results, plots, and raw data](research/scaling/README.md)
 - **PEPS contraction.** On a fixed 4×4 PEPS, Quimb and YASTN boundary MPS matched exact contraction at boundary bond dimension 16. That state's energy was 0.0801 per site above the ground energy. Belief propagation converged with a contraction error of 0.00933 per site. Expanding the local cluster reduced it to 0.00397.
 - **Toric code.** Exact diagonalization and flattened MPS matched the stabilizer ground energies on both the 2×2 and 2×3 tori. The stabilizer reference gives fourfold ground-state degeneracy.
 

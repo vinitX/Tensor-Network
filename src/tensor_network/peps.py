@@ -5,11 +5,52 @@ from numbers import Integral
 from time import perf_counter
 from typing import Literal
 
-from quimb.tensor import PEPS, SimpleUpdate
+from quimb.tensor import LocalHam2D, PEPS, SimpleUpdate
 
 from .models import Heisenberg2D
 from .peps_measurement import _boundary_expectation
 from .result import GroundStateResult
+
+
+def _validate_peps_inputs(
+    model: Heisenberg2D,
+    bond_dim: int,
+    boundary_bond_dim: int,
+    steps_per_tau: int,
+    taus: tuple[float, ...],
+) -> None:
+    if model.rows < 2 or model.cols < 2:
+        raise ValueError("PEPS requires at least two rows and two columns.")
+    for name, value in (
+        ("bond_dim", bond_dim),
+        ("boundary_bond_dim", boundary_bond_dim),
+        ("steps_per_tau", steps_per_tau),
+    ):
+        if isinstance(value, bool) or not isinstance(value, Integral) or value < 1:
+            raise ValueError(f"{name} must be a positive integer.")
+    if not taus or any(not isfinite(tau) or tau <= 0 for tau in taus):
+        raise ValueError("taus must contain finite positive time steps.")
+
+
+def _evolve_peps_simple(
+    state: PEPS,
+    hamiltonian: LocalHam2D,
+    *,
+    bond_dim: int,
+    steps_per_tau: int,
+    taus: tuple[float, ...],
+) -> PEPS:
+    solver = SimpleUpdate(
+        state,
+        hamiltonian,
+        D=int(bond_dim),
+        ordering="sort",
+        compute_energy_final=False,
+        progbar=False,
+    )
+    for tau in taus:
+        solver.evolve(steps_per_tau, tau=tau)
+    return solver.state
 
 
 def solve_peps(
@@ -33,37 +74,20 @@ def solve_peps(
     full update by default). Full update uses a separate environment bond
     dimension and local fit budget during optimization.
     """
-    if model.rows < 2 or model.cols < 2:
-        raise ValueError("PEPS requires at least two rows and two columns.")
     if update not in ("simple", "full"):
         raise ValueError("update must be 'simple' or 'full'")
     if steps_per_tau is None:
         steps_per_tau = 20 if update == "simple" else 4
-    for name, value in (
-        ("bond_dim", bond_dim),
-        ("boundary_bond_dim", boundary_bond_dim),
-        ("steps_per_tau", steps_per_tau),
-    ):
-        if isinstance(value, bool) or not isinstance(value, Integral) or value < 1:
-            raise ValueError(f"{name} must be a positive integer.")
-    if not taus or any(not isfinite(tau) or tau <= 0 for tau in taus):
-        raise ValueError("taus must contain finite positive time steps.")
+    _validate_peps_inputs(model, bond_dim, boundary_bond_dim, steps_per_tau, taus)
 
     start = perf_counter()
     hamiltonian = model.peps_hamiltonian()
     initial_state = PEPS.rand(model.rows, model.cols, bond_dim=int(bond_dim), seed=seed)
     if update == "simple":
-        solver = SimpleUpdate(
-            initial_state,
-            hamiltonian,
-            D=int(bond_dim),
-            ordering="sort",
-            compute_energy_final=False,
-            progbar=False,
+        state = _evolve_peps_simple(
+            initial_state, hamiltonian, bond_dim=bond_dim, steps_per_tau=steps_per_tau,
+            taus=taus,
         )
-        for tau in taus:
-            solver.evolve(steps_per_tau, tau=tau)
-        state = solver.state
     else:
         from .peps_full import evolve_peps_full
 

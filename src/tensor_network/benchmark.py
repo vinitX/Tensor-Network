@@ -9,13 +9,16 @@ from .external_tn import solve_tenpy, solve_yastn
 from .models import Heisenberg2D
 from .observables import magnetic_orders_squared
 from .peps import solve_peps
+from .peps_gpu import solve_peps_cuda
 from .peps_measurement import PEPS_CONTRACTIONS, PEPSEnergyMeasurement, measure_peps_energy
 from .result import GroundStateResult
 from .solvers import solve_exact, solve_mps
 from .toric import ToricCode2D
 
-QUIMB_PEPS_METHODS = ("peps", "peps-full")
-HEISENBERG_METHODS = ("exact", "mps", *QUIMB_PEPS_METHODS, "tenpy", "yastn", "netket", "qiskit")
+QUIMB_PEPS_METHODS = ("peps", "peps-full", "peps-cuda")
+HEISENBERG_METHODS = (
+    "exact", "mps", *QUIMB_PEPS_METHODS, "tenpy", "yastn", "yastn-cuda", "netket", "qiskit"
+)
 TORIC_METHODS = ("stabilizer", "exact", "mps")
 
 
@@ -40,12 +43,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--peps-bond-dim", type=int, default=2)
     parser.add_argument("--peps-boundary-bond-dim", type=int, default=16)
     parser.add_argument("--peps-steps-per-tau", type=int, default=20)
+    parser.add_argument("--peps-cuda-precision", choices=("float64", "float32"), default="float64")
     parser.add_argument("--peps-full-steps-per-tau", type=int, default=4)
     parser.add_argument("--peps-full-environment-bond-dim", type=int, default=16)
     parser.add_argument("--peps-full-fit-steps", type=int, default=4)
     parser.add_argument(
         "--peps-contractions", nargs="+", choices=PEPS_CONTRACTIONS,
-        help="remeasure the final states from peps or peps-full without retraining",
+        help="remeasure final Quimb PEPS states without retraining",
     )
     parser.add_argument("--peps-bp-max-iterations", type=int, default=200)
     parser.add_argument("--peps-bp-cluster-radius", type=int, default=0)
@@ -92,11 +96,11 @@ def main(argv: list[str] | None = None) -> int:
             alternatives = "stabilizer mps" if is_toric else "mps peps"
             parser.error(f"lattice exceeds the ED site limit. Use --methods {alternatives} to omit ED.")
         peps_methods = tuple(method for method in methods if method in QUIMB_PEPS_METHODS)
-        if (peps_methods or "yastn" in methods) and min(model.rows, model.cols) < 2:
+        if (peps_methods or {"yastn", "yastn-cuda"}.intersection(methods)) and min(model.rows, model.cols) < 2:
             parser.error("PEPS requires at least 2 rows and 2 columns. Use --methods exact mps for chains.")
         contraction_methods = tuple(dict.fromkeys(args.peps_contractions or ()))
         if contraction_methods and not peps_methods:
-            parser.error("--peps-contractions requires peps or peps-full in --methods.")
+            parser.error("--peps-contractions requires a Quimb PEPS method in --methods.")
         if "exact" in contraction_methods and model.n_sites > args.exact_max_sites:
             parser.error("lattice exceeds the exact PEPS contraction site limit.")
 
@@ -110,6 +114,7 @@ def main(argv: list[str] | None = None) -> int:
             "exact": (solve_exact, {"max_sites": args.exact_max_sites}),
             "mps": (solve_mps, {**mps_options, "bond_dims": args.mps_bond_dims}),
             "peps": (solve_peps, peps_options),
+            "peps-cuda": (solve_peps_cuda, {**peps_options, "precision": args.peps_cuda_precision}),
             "peps-full": (
                 solve_peps,
                 {
@@ -122,6 +127,9 @@ def main(argv: list[str] | None = None) -> int:
             ),
             "tenpy": (solve_tenpy, {**mps_options, "bond_dim": args.mps_bond_dims[-1]}),
             "yastn": (solve_yastn, {**peps_options, "steps_per_tau": args.yastn_steps_per_tau}),
+            "yastn-cuda": (
+                solve_yastn, {**peps_options, "steps_per_tau": args.yastn_steps_per_tau, "device": "cuda"}
+            ),
             "netket": (
                 solve_netket, {"iterations": args.netket_iterations, "n_samples": args.netket_samples}
             ),

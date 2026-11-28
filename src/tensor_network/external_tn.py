@@ -2,8 +2,9 @@
 
 from itertools import combinations
 from math import isfinite
-from numbers import Integral
+from numbers import Integral, Real
 from time import perf_counter
+from typing import Literal
 
 import numpy as np
 
@@ -20,17 +21,26 @@ def solve_tenpy(
     tolerance: float = 1e-8,
     order: SiteOrder = "snake",
     seed: int = 0,
+    max_trunc_err: float | None = None,
 ) -> GroundStateResult:
     """Run U(1)-symmetric two-site DMRG on the flattened lattice.
 
     The conserved total S^z sector is 0 for even N and +1/2 for odd N.
     The seed controls the initial product configuration in that sector.
+    ``max_trunc_err`` optionally sets TeNPy's truncation-error guard.
     """
     if model.n_sites < 3:
         raise ValueError("TeNPy two-site DMRG requires at least three sites")
     _validate_positive_integers(bond_dim=bond_dim, max_sweeps=max_sweeps)
     if not isfinite(cutoff) or cutoff < 0 or not isfinite(tolerance) or tolerance <= 0:
         raise ValueError("cutoff must be nonnegative and tolerance must be positive, both finite")
+    if max_trunc_err is not None and (
+        isinstance(max_trunc_err, bool)
+        or not isinstance(max_trunc_err, Real)
+        or not isfinite(max_trunc_err)
+        or not 0 <= max_trunc_err <= 1
+    ):
+        raise ValueError("max_trunc_err must be between 0 and 1 or None")
     sites = model.ordered_sites(order)
 
     try:
@@ -61,17 +71,16 @@ def solve_tenpy(
     initial = MPS.from_product_state(
         chain.mps_sites(), product, bc=chain.bc_MPS, unit_cell_width=chain.mps_unit_cell_width
     )
-    engine = TwoSiteDMRGEngine(
-        initial,
-        hamiltonian,
-        {
-            "mixer": True,
-            "max_sweeps": max_sweeps,
-            "min_sweeps": 2,
-            "max_E_err": tolerance,
-            "trunc_params": {"chi_max": bond_dim, "svd_min": cutoff},
-        },
-    )
+    options = {
+        "mixer": True,
+        "max_sweeps": max_sweeps,
+        "min_sweeps": 2,
+        "max_E_err": tolerance,
+        "trunc_params": {"chi_max": bond_dim, "svd_min": cutoff},
+    }
+    if max_trunc_err is not None:
+        options["max_trunc_err"] = max_trunc_err
+    engine = TwoSiteDMRGEngine(initial, hamiltonian, options)
     _, state = engine.run()
     energy = float(np.real_if_close(hamiltonian.H_MPO.expectation_value(state)))
     return GroundStateResult(
@@ -102,11 +111,13 @@ def solve_yastn(
     steps_per_tau: int = 6,
     taus: tuple[float, ...] = (0.3, 0.1, 0.03, 0.01),
     seed: int = 0,
+    device: Literal["cpu", "cuda"] = "cpu",
 ) -> GroundStateResult:
     """Evolve a finite PEPS with neighborhood tensor updates in YASTN.
 
     Diagonal exchanges use a gate spanning a two-edge path. Energy is
     estimated with a separate boundary-MPS bond cap on the final state.
+    ``device="cuda"`` uses the optional PyTorch backend for both steps.
     """
     if min(model.rows, model.cols) < 2:
         raise ValueError("YASTN PEPS requires at least two rows and two columns")
@@ -115,8 +126,17 @@ def solve_yastn(
     )
     if not taus or any(not isfinite(tau) or tau <= 0 for tau in taus):
         raise ValueError("taus must contain finite positive time steps")
-    spin, fpeps = _yastn_spin_api()
+    if device not in ("cpu", "cuda"):
+        raise ValueError("device must be 'cpu' or 'cuda'")
+    torch = None
+    if device == "cuda":
+        from .peps_gpu import _require_torch_cuda
 
+        torch = _require_torch_cuda()
+    spin, fpeps = _yastn_spin_api(device=device)
+
+    if torch is not None:
+        torch.cuda.synchronize()
     start = perf_counter()
     geometry = fpeps.SquareLattice(dims=(model.rows, model.cols), boundary="obc")
     up, down = spin.vec_z(1), spin.vec_z(-1)
@@ -152,10 +172,12 @@ def solve_yastn(
     pairs = [(a, b) for a, b, _ in model.bonds]
     correlations = _yastn_pair_correlations(state, pairs, boundary_bond_dim, spin, fpeps)
     energy = sum(coupling * correlations[a, b] for a, b, coupling in model.bonds)
+    if torch is not None:
+        torch.cuda.synchronize()
     if not isfinite(energy):
         raise FloatingPointError("YASTN returned a non-finite energy")
     return GroundStateResult(
-        method="yastn",
+        method="yastn" if device == "cpu" else "yastn-cuda",
         energy=energy,
         n_sites=model.n_sites,
         elapsed_seconds=perf_counter() - start,
@@ -166,7 +188,7 @@ def solve_yastn(
 
 def yastn_spin_correlations(state, site_order: tuple[Site, ...], boundary_bond_dim: int) -> np.ndarray:
     """Return the boundary-contracted spin-dot-spin correlation matrix."""
-    spin, fpeps = _yastn_spin_api()
+    spin, fpeps = _yastn_spin_api(device=str(state[site_order[0]].device))
     _validate_positive_integers(boundary_bond_dim=boundary_bond_dim)
     indices = {site: i for i, site in enumerate(site_order)}
     pairs = list(combinations(sorted(site_order), 2))
@@ -185,10 +207,15 @@ def _yastn_pair_correlations(state, pairs, boundary_bond_dim, spin, fpeps):
     xx = boundary.measure_2site(spin.sx(), spin.sx(), **opts)
     minus_yy = boundary.measure_2site(spin.isy(), spin.isy(), **opts)
     zz = boundary.measure_2site(spin.sz(), spin.sz(), **opts)
-    return {pair: float(np.real_if_close(xx[pair] - minus_yy[pair] + zz[pair])) for pair in pairs}
+    values = [xx[pair] - minus_yy[pair] + zz[pair] for pair in pairs]
+    if values and spin.config.backend.BACKEND_ID == "torch":
+        import torch
+
+        values = spin.config.backend.to_numpy(torch.stack(values))
+    return dict(zip(pairs, map(float, np.real_if_close(values))))
 
 
-def _yastn_spin_api():
+def _yastn_spin_api(*, device: str = "cpu"):
     try:
         from yastn.operators import Spin12
         from yastn.tn import fpeps
@@ -199,7 +226,8 @@ def _yastn_spin_api():
             "Install YASTN v2.0 with python -m pip install "
             "'yastn @ git+https://github.com/yastn/yastn.git@f006becc09fc76baeed4dee2536e349b73a2ca97'"
         ) from error
-    return Spin12(sym="dense", backend="np"), fpeps
+    backend = "torch" if device.startswith("cuda") else "np"
+    return Spin12(sym="dense", backend=backend, default_device=device), fpeps
 
 
 def _validate_positive_integers(**parameters: int) -> None:

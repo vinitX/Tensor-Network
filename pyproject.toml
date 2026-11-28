@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Ground-state benchmarks for two-dimensional quantum spin models"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["networkx>=3", "numpy", "scipy", "quimb>=1.16.0,<2"]
+dependencies = ["networkx>=3", "numpy", "psutil", "scipy", "quimb>=1.16.0,<2"]
 
 [project.optional-dependencies]
 tenpy = ["physics-tenpy>=1.1.1,<2"]
@@ -17,6 +17,7 @@ qiskit = ["qiskit>=2.6,<3"]
 
 [project.scripts]
 spin-benchmark = "tensor_network.benchmark:main"
+spin-scale = "tensor_network.scaling:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

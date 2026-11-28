@@ -1,0 +1,301 @@
+"""Run isolated Heisenberg size and solver-budget sweeps and write CSV results."""
+
+import argparse
+import csv
+import json
+import os
+import platform
+import subprocess
+import sys
+from contextlib import suppress
+from math import isfinite
+from pathlib import Path
+from tempfile import TemporaryFile
+from time import perf_counter, sleep
+
+import psutil
+
+
+DEFAULT_SIZES = ((3, 2), (3, 4), (4, 4), (4, 5), (4, 6), (6, 6), (6, 8), (8, 8), (8, 10), (10, 10))
+PEPS_OPTIONS = {"bond_dim": 2, "boundary_bond_dim": 16, "steps_per_tau": 4}
+SOLVER_OPTIONS = {
+    "exact": {},
+    "mps": {"bond_dims": (16,), "max_sweeps": 6},
+    "tenpy": {"bond_dim": 16, "max_sweeps": 6, "max_trunc_err": 1.0},
+    "peps": PEPS_OPTIONS,
+    "peps-full": PEPS_OPTIONS,
+    "yastn": PEPS_OPTIONS,
+    "netket": {"alpha": 1, "iterations": 100},
+    "netket-mc": {"alpha": 1, "iterations": 40, "n_samples": 512},
+    "qiskit": {"reps": 1, "max_iterations": 40},
+    "peps-cuda": PEPS_OPTIONS,
+    "yastn-cuda": PEPS_OPTIONS,
+}
+TUNING = {
+    "mps": ((4, 4), "bond_dims", (4, 8, 16, 32, 64, 128, 256)),
+    "tenpy": ((4, 4), "bond_dim", (4, 8, 16, 32, 64, 128, 256)),
+    "peps": ((3, 4), "bond_dim", (1, 2, 3, 4)),
+    "peps-full": ((3, 2), "bond_dim", (2, 3, 4)),
+    "yastn": ((3, 2), "bond_dim", (2, 3, 4)),
+    "netket": ((3, 2), "alpha", (1, 2, 4)),
+    "netket-mc": ((3, 2), "n_samples", (256, 512, 2048)),
+    "qiskit": ((3, 2), "reps", (1, 2, 3)),
+    "peps-cuda": ((3, 4), "bond_dim", (1, 2, 3, 4)),
+    "yastn-cuda": ((3, 2), "bond_dim", (2, 3, 4)),
+}
+CPU_METHODS = tuple(method for method in SOLVER_OPTIONS if not method.endswith("-cuda"))
+FIELDS = (
+    "stage", "method", "rows", "cols", "n_sites", "j1", "j2", "seed", "repeat", "options",
+    "threads", "timeout_seconds", "memory_mib", "device_memory_mib", "status", "detail",
+    "wall_seconds", "solver_seconds", "solve_wall_seconds", "order_seconds", "peak_rss_mib",
+    "peak_device_memory_mib", "failed_phase",
+    "actual_bond_dim", "parameters", "converged", "energy_per_site", "energy_se_per_site", "neel_m2",
+    "ed_energy_per_site", "energy_error_per_site", "ed_neel_m2", "neel_m2_error", "order_status",
+    "platform", "python_version",
+)
+
+
+def _shape(value: str) -> tuple[int, int]:
+    try:
+        rows, cols = map(int, value.lower().split("x"))
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("use ROWSxCOLS (for example 4x6)") from error
+    if min(rows, cols) < 2:
+        raise argparse.ArgumentTypeError("each lattice dimension must be at least two")
+    return rows, cols
+
+
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return number
+
+
+def _cases(args):
+    methods = tuple(dict.fromkeys(args.methods))
+    sizes = tuple(sorted(dict.fromkeys(args.sizes), key=lambda shape: shape[0] * shape[1]))
+    tune_sizes = {
+        method: args.tune_size or TUNING[method][0] for method in methods if method in TUNING
+    }
+    if "exact" in methods:
+        references = list(sizes) if args.stage != "tune" else []
+        if args.stage != "size":
+            references.extend(tune_sizes.values())
+        if not references:
+            references = list(sizes)
+        for rows, cols in sorted(set(references), key=lambda shape: (shape[0] * shape[1], shape)):
+            yield "size", "exact", rows, cols, {"max_sites": args.exact_max_sites}
+
+    for method in methods:
+        if method == "exact":
+            continue
+        options = SOLVER_OPTIONS[method].copy()
+        for key in ("steps_per_tau", "max_sweeps", "iterations", "max_iterations"):
+            override = getattr(args, key)
+            if key in options and override is not None:
+                options[key] = override
+        if method == "peps-cuda":
+            options["precision"] = args.cuda_precision
+        if method in ("netket", "qiskit"):
+            options["max_sites"] = getattr(args, f"{method}_max_sites")
+        if args.stage != "tune":
+            for rows, cols in sizes:
+                yield "size", method, rows, cols, options
+        if args.stage != "size":
+            rows, cols = tune_sizes[method]
+            _, key, defaults = TUNING[method]
+            for value in sorted(set(args.tune_values or defaults)):
+                yield "tune", method, rows, cols, {**options, key: (value,) if key == "bond_dims" else value}
+
+
+def _worker_events(stream):
+    stream.seek(0)
+    for line in stream:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and "phase" in event:
+            yield event
+
+
+def _tree_rss_mib(process: psutil.Process) -> float:
+    resident_bytes = 0
+    for member in (process, *process.children(recursive=True)):
+        with suppress(psutil.NoSuchProcess):
+            resident_bytes += member.memory_info().rss
+    return resident_bytes / 2**20
+
+
+def _run_case(case, args, environment):
+    start = perf_counter()
+    peak_rss = 0.0
+    limit_status = None
+    with TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as output, TemporaryFile(
+        mode="w+t", encoding="utf-8", errors="replace"
+    ) as errors:
+        command = [sys.executable, "-B", "-m", "tensor_network._scaling_worker", json.dumps(case)]
+        with subprocess.Popen(command, stdout=output, stderr=errors, env=environment) as process:
+            monitor = None
+            try:
+                monitor = psutil.Process(process.pid)
+                while process.poll() is None:
+                    peak_rss = max(peak_rss, _tree_rss_mib(monitor))
+                    if peak_rss > args.memory_mib:
+                        limit_status = "memory_limit"
+                        break
+                    if perf_counter() - start >= args.timeout_seconds:
+                        limit_status = "timeout"
+                        break
+                    sleep(0.1)
+            except psutil.NoSuchProcess:
+                pass
+            except psutil.AccessDenied:
+                limit_status = "monitor_unavailable"
+            finally:
+                if process.poll() is None:
+                    if monitor is not None:
+                        with suppress(psutil.NoSuchProcess, psutil.AccessDenied):
+                            for child in reversed(monitor.children(recursive=True)):
+                                with suppress(psutil.NoSuchProcess, psutil.AccessDenied):
+                                    child.kill()
+                    process.kill()
+                process.wait()
+
+        row = {"wall_seconds": perf_counter() - start, "peak_rss_mib": peak_rss}
+        measurement = "skipped_size" if not case["measure_order"] else "incomplete"
+        status = "ok" if process.returncode == 0 else "error"
+        detail = ""
+        for event in _worker_events(output):
+            phase = event.pop("phase")
+            if phase == "error":
+                status = event["status"]
+                detail = event.get("detail", "")
+                row["failed_phase"] = event.get("failed_phase")
+            else:
+                row.update(event)
+                if phase == "order":
+                    measurement = "ok"
+        if limit_status:
+            status = limit_status
+            row["failed_phase"] = "order" if "energy_per_site" in row else "solve"
+            detail = {
+                "memory_limit": f"worker exceeded {args.memory_mib} MiB RSS",
+                "timeout": f"worker exceeded {args.timeout_seconds:g} s",
+                "monitor_unavailable": "worker RSS could not be measured",
+            }[status]
+        if status == "ok" and "energy_per_site" not in row:
+            status, detail = "error", "worker exited without an energy result"
+            row["failed_phase"] = "solve"
+        if status != "ok" and not detail:
+            errors.seek(0)
+            lines = errors.read().splitlines()
+            detail = lines[-1] if lines else f"worker exit code {process.returncode}"
+    return {**row, "status": status, "detail": detail, "order_status": measurement}
+
+
+def _environment(threads: int) -> dict[str, str]:
+    environment = os.environ.copy()
+    for name in (
+        "OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "NUMBA_NUM_THREADS",
+        "QUIMB_NUM_THREAD_WORKERS", "RAYON_NUM_THREADS",
+    ):
+        environment[name] = str(threads)
+    environment["JAX_PLATFORMS"] = "cpu"
+    environment["PYTHONIOENCODING"] = "utf-8"
+    return environment
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", required=True, type=Path, help="new CSV file for all attempted cases")
+    parser.add_argument("--methods", nargs="+", choices=tuple(SOLVER_OPTIONS), default=CPU_METHODS)
+    parser.add_argument("--sizes", nargs="+", type=_shape, default=DEFAULT_SIZES)
+    parser.add_argument("--stage", choices=("size", "tune", "both"), default="both")
+    parser.add_argument("--tune-size", type=_shape, help="override the parameter-sweep lattice")
+    parser.add_argument("--tune-values", nargs="+", type=_positive_int, help="override values for one tunable method")
+    parser.add_argument("--mps-max-sweeps", type=_positive_int, dest="max_sweeps")
+    parser.add_argument("--peps-steps-per-tau", type=_positive_int, dest="steps_per_tau")
+    parser.add_argument("--netket-iterations", type=_positive_int, dest="iterations")
+    parser.add_argument("--qiskit-max-iterations", type=_positive_int, dest="max_iterations")
+    parser.add_argument("--j1", type=float, default=1.0)
+    parser.add_argument("--j2", type=float, default=0.5)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--repeats", type=_positive_int, default=1)
+    parser.add_argument("--threads", type=_positive_int, default=1)
+    parser.add_argument("--timeout-seconds", type=float, default=45.0)
+    parser.add_argument("--memory-mib", type=_positive_int, default=4096)
+    parser.add_argument("--device-memory-mib", type=_positive_int, default=4096)
+    parser.add_argument("--cuda-precision", choices=("float64", "float32"), default="float64", help="Quimb CUDA precision")
+    parser.add_argument("--order-max-sites", type=int, default=16, help="0 skips all order measurements")
+    parser.add_argument("--exact-max-sites", type=_positive_int, default=20)
+    parser.add_argument("--netket-max-sites", type=_positive_int, default=16)
+    parser.add_argument("--qiskit-max-sites", type=_positive_int, default=12)
+    args = parser.parse_args(argv)
+    if not isfinite(args.timeout_seconds) or args.timeout_seconds <= 0:
+        parser.error("--timeout-seconds must be finite and positive")
+    if not (isfinite(args.j1) and isfinite(args.j2)) or (args.j1 == 0 and args.j2 == 0):
+        parser.error("use finite couplings with at least one nonzero exchange")
+    if args.seed < 0 or args.order_max_sites < 0:
+        parser.error("--seed and --order-max-sites must be nonnegative")
+    if args.tune_values and len(set(args.methods) & TUNING.keys()) != 1:
+        parser.error("--tune-values requires exactly one tunable method (ED may also be selected)")
+
+    environment = _environment(args.threads)
+    references = {}
+    stopped = {}
+    metadata = {
+        "threads": args.threads, "timeout_seconds": args.timeout_seconds, "memory_mib": args.memory_mib,
+        "platform": platform.platform(), "python_version": platform.python_version(),
+    }
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        stream = args.output.open("x", encoding="utf-8", newline="")
+    except OSError as error:
+        parser.error(str(error))
+    with stream:
+        writer = csv.DictWriter(stream, fieldnames=FIELDS)
+        writer.writeheader()
+        for stage, method, rows, cols, options in _cases(args):
+            n_sites = rows * cols
+            case = dict(
+                method=method, rows=rows, cols=cols, j1=args.j1, j2=args.j2, seed=args.seed,
+                options=options, measure_order=n_sites <= args.order_max_sites,
+                device_memory_mib=args.device_memory_mib if method.endswith("-cuda") else None,
+            )
+            for repeat in range(1, args.repeats + 1):
+                stop_key = (stage, method)
+                if n_sites > options.get("max_sites", n_sites):
+                    result = {"status": "site_limit", "detail": f"configured maximum is {options['max_sites']} sites"}
+                elif stop_key in stopped:
+                    result = {"status": "not_run", "detail": stopped[stop_key]}
+                else:
+                    result = _run_case(case, args, environment)
+                    status = result["status"]
+                    if status == "unavailable" or (
+                        status in ("memory_limit", "out_of_memory", "timeout", "monitor_unavailable")
+                        and "energy_per_site" not in result
+                    ):
+                        stopped[stop_key] = f"earlier {rows}x{cols} case ended with {status}"
+                if method == "exact" and "energy_per_site" in result:
+                    previous_order = references.get((rows, cols), (None, None))[1]
+                    references[(rows, cols)] = (result["energy_per_site"], result.get("neel_m2", previous_order))
+                reference = references.get((rows, cols))
+                if reference and "energy_per_site" in result:
+                    result["ed_energy_per_site"], result["ed_neel_m2"] = reference
+                    result["energy_error_per_site"] = result["energy_per_site"] - reference[0]
+                    if reference[1] is not None and "neel_m2" in result:
+                        result["neel_m2_error"] = result["neel_m2"] - reference[1]
+                row = {key: value for key, value in case.items() if key != "measure_order"}
+                row.update(metadata, stage=stage, n_sites=n_sites, repeat=repeat, options=json.dumps(options))
+                writer.writerow({**row, **result})
+                stream.flush()
+                seconds = f" in {result['solver_seconds']:.2f} s" if "solver_seconds" in result else ""
+                print(f"{stage} {method} {rows}x{cols} {options} {result['status']}{seconds}", flush=True)
+    print(f"Wrote {args.output}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
