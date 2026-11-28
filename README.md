@@ -17,6 +17,7 @@ Use Python 3.11 or newer.
 python -m pip install -e .
 spin-benchmark --rows 3 --cols 2 --j2 0.5 --methods exact peps peps-full --peps-steps-per-tau 4 --peps-contractions exact boundary-mps bp
 spin-benchmark --model toric-code
+python examples/hubbard_exact.py
 ```
 
 Use `--magnetic-order` to measure Néel and stripe correlations and `spin-benchmark --help` for solver and contraction options.
@@ -28,4 +29,6 @@ python -m pip install -e '.[tenpy,netket,qiskit]'
 python -m pip install 'yastn @ git+https://github.com/yastn/yastn.git@f006becc09fc76baeed4dee2536e349b73a2ca97'
 ```
 
-Run tests with `python -m unittest discover -s tests`. [Quantum-Hubbard research notebooks](research/quantum-hubbard/README.md)
+The Hubbard example computes a fixed-particle-sector ground state on an open rectangle. Run tests with `python -m unittest discover -s tests`.
+
+[Quantum-Hubbard research notebooks](research/quantum-hubbard/README.md) · [Detectability-lemma notebooks](research/DL/)
