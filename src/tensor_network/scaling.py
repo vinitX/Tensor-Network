@@ -179,7 +179,10 @@ def _run_case(case, args, environment):
                     measurement = "ok"
         if limit_status:
             status = limit_status
-            row["failed_phase"] = "order" if "energy_per_site" in row else "solve"
+            if "energy_per_site" not in row:
+                row["failed_phase"] = "solve"
+            else:
+                row["failed_phase"] = "order" if measurement == "incomplete" else "finalize"
             detail = {
                 "memory_limit": f"worker exceeded {args.memory_mib} MiB RSS",
                 "timeout": f"worker exceeded {args.timeout_seconds:g} s",
@@ -203,6 +206,8 @@ def _environment(threads: int) -> dict[str, str]:
     ):
         environment[name] = str(threads)
     environment["JAX_PLATFORMS"] = "cpu"
+    if threads == 1:
+        environment.setdefault("XLA_FLAGS", "--xla_cpu_multi_thread_eigen=false")
     environment["PYTHONIOENCODING"] = "utf-8"
     return environment
 

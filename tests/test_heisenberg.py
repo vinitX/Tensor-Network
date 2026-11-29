@@ -1,8 +1,10 @@
 import unittest
 
 import numpy as np
+from quimb.tensor import PEPS
 
 from tensor_network import (
+    GroundStateResult,
     Heisenberg2D,
     magnetic_order_squared,
     solve_exact,
@@ -62,6 +64,14 @@ class HeisenbergModelTests(unittest.TestCase):
 
 
 class TensorNetworkSolverTests(unittest.TestCase):
+    def test_large_product_peps_uses_exact_local_moments(self):
+        model = Heisenberg2D(6, 6)
+        vectors = {site: np.array([1, 1j * (-1) ** sum(site)]) for site in model.sites}
+        state = PEPS.product_state(vectors)
+        result = GroundStateResult("peps", 0.0, model.n_sites, 0.0, state, model.sites)
+
+        self.assertAlmostEqual(magnetic_order_squared(result), 0.25 + 0.5 / model.n_sites)
+
     def test_snake_dmrg_matches_exact_on_frustrated_rectangle(self):
         model = Heisenberg2D(3, 2, j2=0.3)
         exact = solve_exact(model)

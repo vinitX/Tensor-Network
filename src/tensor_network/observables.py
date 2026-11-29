@@ -11,6 +11,19 @@ from .peps_measurement import _boundary_expectation
 from .result import GroundStateResult
 
 
+def _product_peps_correlations(state, sites) -> np.ndarray:
+    vectors = np.stack([np.asarray(state[site].data).reshape(2) for site in sites])
+    norms = np.linalg.norm(vectors, axis=1)
+    if np.any(norms == 0):
+        raise ValueError("cannot measure a PEPS with a zero local state")
+    vectors = vectors / norms[:, None]
+    spin = np.stack([qu.spin_operator(axis, S=0.5) for axis in "xyz"])
+    moments = np.einsum("ni,aij,nj->na", vectors.conj(), spin, vectors).real
+    correlations = moments @ moments.T
+    np.fill_diagonal(correlations, 0.75)
+    return correlations
+
+
 def spin_correlations(
     result: GroundStateResult,
     *,
@@ -51,6 +64,8 @@ def spin_correlations(
         )
     elif result.method in ("peps", "peps-full", "peps-cuda"):
         sites = result.site_order
+        if state.max_bond() == 1:
+            return _product_peps_correlations(state, sites)
         coordinate_pairs = tuple((sites[i], sites[j]) for i, j in pairs)
         coordinate_values = _boundary_expectation(
             state,
