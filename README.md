@@ -2,29 +2,30 @@
 
 A Python package for benchmarking tensor-network methods on 2D quantum spin models. It supports open spin-½ J₁–J₂ Heisenberg lattices and the periodic toric code, with exact diagonalization as a small-system reference.
 
-## Heisenberg benchmark
+## Heisenberg scaling
 
-Open 3×2 lattice with J₁ = 1, J₂ = 0.5, and seed 0. All PEPS runs used bond dimension 2, boundary cap 16, and four sweeps per time step. Quimb's two PEPS runs start from the same random state. YASTN starts from a perturbed Néel product and applies forward and reverse half-step passes.
+These CPU benchmarks use open lattices with J₁ = 1, J₂ = 0.5, and seed 0. The table gives the largest lattice that returned an energy for each method and the settings used for that run.
 
-| Method | Theoretical cost of a main step | Median wall time (s) | Energy/site | ΔEnergy/site vs ED | Néel m²(π,π) |
-| --- | --- | ---: | ---: | ---: | ---: |
-| Exact diagonalization (ED) | `O(N·2ᴺ)` per sparse Lanczos matvec | 0.018 | −0.446314376 | 0 | 0.378555 |
-| Quimb MPS/DMRG | `O(N(WM³ + W²M²))` per iterative sweep | 0.268 | −0.446314376 | 0 | 0.378555 |
-| TeNPy MPS/DMRG | Same dense sweep bound, with U(1) block sparsity | 0.173 | −0.446314376 | 0 | 0.378555 |
-| Quimb PEPS Simple Update | `O(D⁵)` per nearest-neighbor gate | 0.192 | −0.394614397 | +5.17 × 10⁻² | 0.346219 |
-| Quimb PEPS Full Update | `O(D¹²)` per dense interior-site least-squares solve, plus a boundary environment rebuild per gate | 2.126 | −0.404072999 | +4.22 × 10⁻² | 0.361688 |
-| YASTN PEPS Neighborhood Update | `O(D⁸)` for the nearest-neighbor environment contraction, plus the local fit | 4.200 | −0.406155079 | +4.02 × 10⁻² | 0.370487 |
-| NetKet full-sum RBM | `O(BP)` per stochastic-reconfiguration metric matvec | 2.686 | −0.446273725 | +4.07 × 10⁻⁵ | 0.378418 |
-| Qiskit statevector VQE | `O((G + K)·2ᴺ)` per energy evaluation | 4.084 | −0.446251444 | +6.29 × 10⁻⁵ | 0.379493 |
+![CPU solver time and energy per spin versus lattice size](research/scaling/scaling.png)
 
-Wall times are medians of three consecutive Windows Python launches on an Intel Core i9-13900HX with one BLAS thread. The solver timers include energy evaluation and any compilation during the solve. They exclude the separate order-parameter measurement. A later rerun reproduced the accuracy columns and took 18.1 s for Full Update. Qiskit reached its 100-iteration limit.
+| Method | Theoretical cost of a main step | Largest lattice | Solver settings |
+| --- | --- | ---: | --- |
+| Sparse exact diagonalization | `O(N·2ᴺ)` per sparse Lanczos matvec | 4×4 | One lowest eigenpair in the full spin basis |
+| Quimb MPS/DMRG | `O(N(WM³ + W²M²))` per sweep | 24×24 | M = 16, six-sweep cap, snake ordering |
+| TeNPy MPS/DMRG | Same dense sweep bound with U(1) block sparsity | 16×16 | M = 16, six-sweep cap, snake ordering, `max_trunc_err=1.0` |
+| Quimb PEPS Simple Update | `O(D⁵)` per nearest-neighbor gate | 32×32 | D = 2, χ = 16, four sweeps per time step |
+| Quimb PEPS Full Update | `O(D¹²)` per dense interior-site least-squares solve, plus environment construction | 6×6 | D = 2, χ = 16, environment cap 16, four sweeps per time step and four fit iterations per gate |
+| Quimb PEPS Simple → Full Update | Simple Update cost for preparation plus Full Update cost for refinement | 3×4 | D = 4, χ = 16, environment cap 16, sixteen Simple and two Full sweeps per time step, four Full fit iterations per gate |
+| YASTN PEPS Neighborhood Update | `O(D⁸)` per nearest-neighbor environment contraction, plus the local fit | 6×6 | D = 2, χ = 16, four sweeps per time step with forward and reverse half-step passes |
+| NetKet sampled RBM | `O(SP)` per stochastic-reconfiguration metric matvec, plus sampling and local-energy evaluations | 10×10 | 100 hidden nodes, 512 samples per update, 40 optimizer updates |
 
-`N` counts sites, and `M`, `W`, and `D` are the MPS, MPO, and PEPS bond dimensions. NetKet sums over `B = binom(N, floor(N/2))` spin configurations with `P` RBM parameters. `G` counts circuit gates and `K` counts Pauli terms. The costs describe kernels at fixed local spin dimension and fixed Krylov effort per DMRG update. Sweep counts, diagonal PEPS gates, boundary contractions, and optimizer iterations affect total work. [Lanczos](https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.linalg.eigsh.html#notes) · [DMRG](https://arxiv.org/html/2204.05693#S2.SS3) · [Simple and Neighborhood Updates](https://arxiv.org/html/2107.06635#S6) · [Full Update](https://quimb.readthedocs.io/en/latest/autoapi/quimb/tensor/tn2d/tebd/index.html#quimb.tensor.tn2d.tebd.FullUpdate) · [NetKet SR](https://netket.readthedocs.io/en/stable/user-guides/sr.html) · [Qiskit statevector](https://github.com/Qiskit/qiskit/blob/main/qiskit/quantum_info/states/statevector.py)
+`N` is the spin count, `M`, `W`, and `D` are the MPS, MPO, and PEPS bond dimensions, and `χ` is the boundary contraction cap. `S` is the sample count and `P` is the number of RBM parameters. The DMRG bound assumes fixed Krylov work per update. PEPS uses time steps 0.3, 0.1, 0.03, and 0.01, with Simple → Full refinement using the last three. [Benchmark data and setup](research/scaling/README.md) · [Lanczos](https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.linalg.eigsh.html#notes) · [DMRG](https://arxiv.org/html/2204.05693#S2.SS3) · [Simple and Neighborhood Updates](https://arxiv.org/html/2107.06635#S6) · [Full Update](https://quimb.readthedocs.io/en/latest/autoapi/quimb/tensor/tn2d/tebd/index.html#quimb.tensor.tn2d.tebd.FullUpdate) · [NetKet SR](https://netket.readthedocs.io/en/stable/user-guides/sr.html)
 
 ## Other highlights
 
 - **Scaling and CUDA.** Size and solver-budget sweeps cover MPS, PEPS, and sampled neural states. Quimb Simple Update and YASTN NTU also run on CUDA. [Scaling results, plots, and raw data](research/scaling/README.md)
 - **PEPS warm start.** At 3×4 and D = 4, Full Update after Simple Update reduced the energy error from 0.00524 to 0.00333 per spin. [Warm-start benchmark](research/scaling/README.md#full-update-after-simple-update)
+- **NetKet warm start.** At 4×4, Marshall initialization reduced the median energy error from 0.14254 to 0.00847 per spin over three seeds with 512 training samples per update. [Sampling and accuracy study](research/scaling/README.md#netket-initialization-and-sampling-accuracy)
 - **PEPS contraction.** On a fixed 4×4 PEPS, Quimb and YASTN boundary MPS matched exact contraction at boundary bond dimension 16. That state's energy was 0.0801 per site above the ground energy. Belief propagation converged with a contraction error of 0.00933 per site. Expanding the local cluster reduced it to 0.00397.
 - **Toric code.** Exact diagonalization and flattened MPS matched the stabilizer ground energies on both the 2×2 and 2×3 tori. The stabilizer reference gives fourfold ground-state degeneracy.
 

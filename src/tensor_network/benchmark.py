@@ -59,7 +59,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--peps-bp-cluster-radius", type=int, default=0)
     parser.add_argument("--yastn-steps-per-tau", type=int, default=6)
     parser.add_argument("--netket-iterations", type=int, default=100)
-    parser.add_argument("--netket-samples", type=int, help="use Monte Carlo instead of exact summation")
+    parser.add_argument("--netket-samples", type=int, help="Monte Carlo samples per training update")
+    parser.add_argument("--netket-measurement-samples", type=int, help="Monte Carlo samples for final measurements")
+    parser.add_argument("--netket-initialization", choices=("random", "marshall"), default="random")
     parser.add_argument("--qiskit-reps", type=int, default=2)
     parser.add_argument("--qiskit-max-iterations", type=int, default=100)
     parser.add_argument("--magnetic-order", action="store_true", help="measure Neel and stripe order")
@@ -140,7 +142,13 @@ def main(argv: list[str] | None = None) -> int:
                 solve_yastn, {**peps_options, "steps_per_tau": args.yastn_steps_per_tau, "device": "cuda"}
             ),
             "netket": (
-                solve_netket, {"iterations": args.netket_iterations, "n_samples": args.netket_samples}
+                solve_netket,
+                {
+                    "iterations": args.netket_iterations,
+                    "n_samples": args.netket_samples,
+                    "measurement_samples": args.netket_measurement_samples,
+                    "initialization": args.netket_initialization,
+                },
             ),
             "qiskit": (
                 solve_qiskit, {"reps": args.qiskit_reps, "max_iterations": args.qiskit_max_iterations}

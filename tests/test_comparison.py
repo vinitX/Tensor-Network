@@ -1,5 +1,6 @@
 import importlib.util
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -32,12 +33,29 @@ class OptionalComparisonTests(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("netket"), "requires the NetKet extra")
     def test_netket_sampled_chain_returns_finite_standard_error(self):
-        result = solve_netket(Heisenberg2D(1, 3), iterations=3, n_samples=64)
+        result = solve_netket(
+            Heisenberg2D(1, 3), iterations=3, n_samples=64, measurement_samples=256,
+        )
 
+        self.assertEqual(result.state.n_samples, 256)
         self.assertTrue(np.isfinite(result.energy))
         self.assertIsNotNone(result.energy_standard_error)
         self.assertTrue(np.isfinite(result.energy_standard_error))
         self.assertGreaterEqual(result.energy_standard_error, 0.0)
+
+    @unittest.skipUnless(importlib.util.find_spec("netket"), "requires the NetKet extra")
+    def test_netket_marshall_initialization_applies_the_checkerboard_phase(self):
+        import netket as nk
+
+        model = Heisenberg2D(2, 3, j2=0.5)
+        with patch.object(nk.driver.VMC, "run"):
+            random = solve_netket(model, iterations=1)
+            marshall = solve_netket(model, iterations=1, initialization="marshall")
+
+        sector = np.asarray(random.state.hilbert.all_states())
+        sublattice = [(row + col) % 2 == 0 for row, col in model.sites]
+        phase = np.exp(-0.5j * np.pi * sector[:, sublattice].sum(axis=1))
+        np.testing.assert_allclose(marshall.state.to_array(), phase * random.state.to_array(), atol=1e-12)
 
     @unittest.skipUnless(importlib.util.find_spec("qiskit"), "requires the Qiskit extra")
     def test_qiskit_state_matches_common_hamiltonian(self):

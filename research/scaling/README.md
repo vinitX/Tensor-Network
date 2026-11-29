@@ -39,8 +39,6 @@ The [CPU sweep](cpu.csv) varies one parameter at a time within each listed compa
 | Quimb Full Update, 3×2 | D = 2 | 2.03 | 0.04224 | 0.01687 |
 | Quimb Full Update, 3×2 | D = 4 | 1.75 | 0.02104 | 0.01174 |
 
-For sampled NetKet at 3×2, increasing the sample count from 256 to 2,048 reduced the energy standard error per site from 0.00455 to 0.00193. The energy error stayed between 0.065 and 0.069 with the 40-update training budget.
-
 On 6×6, Quimb reached M = 64 in 11.94 s and TeNPy reached M = 128 in 11.14 s. Their energies per site were −0.476179 and −0.478317, with Néel m² of 0.09058 and 0.09302. These are measurements of the prepared states. TeNPy uses `max_trunc_err=1.0` in the sweep to retain low-rank approximations. [Extended bond-dimension sweep](large.csv)
 
 The 3×4 Simple Update sweep illustrates the effect of optimization budget. At D = 4, increasing from four to sixteen sweeps per time step lowered energy error per site from 0.1970 to 0.00524 and Néel m² error from 0.0909 to 0.0114. Solver time rose from 0.80 s to 1.96 s. D = 8 returned an energy in 20.04 s, and the order measurement hit the case timeout. On 6×6, the D = 3 order measurement hit the RSS budget after the solver returned energy. The D = 1 recheck in `large.csv` uses the exact product-state moments. [PEPS refinement sweep](peps-refinement.csv)
@@ -62,10 +60,34 @@ The warm start runs sixteen Simple Update sweeps at each of τ = 0.3, 0.1, 0.03,
 
 On 3×2, Simple → Full Update at D = 6 reduced the energy error from 0.00124 to 0.00102 per spin and the Néel m² error from 0.00742 to 0.00535 relative to the Simple Update checkpoint. On 3×4, a single D = 6 Full Update sweep with four local fit iterations per gate reached the five-minute limit.
 
+On 3×4, preparing the state at D = 4 and growing it to D = 6 with six more Simple Update sweeps gave an energy error of 0.00367 per spin. One extra Simple Update sweep at τ = 0.03 reduced it to 0.00355. The corresponding Full Update with one local fit iteration reached the deadline for the combined 300 s trial, which also included the two control measurements.
+
 The 3×4 MPS reaches the ED energy at M = 64. These narrow finite lattices make DMRG an accuracy reference for the PEPS optimization. The relative cost at larger widths depends on how the bond caps and solver budgets grow. [Corboz's PEPS optimization study](https://doi.org/10.1103/PhysRevB.94.035133)
 
 ```sh
 spin-benchmark --rows 3 --cols 4 --j2 0.5 --methods exact peps peps-simple-full --peps-bond-dim 4 --peps-steps-per-tau 16 --peps-full-steps-per-tau 2 --magnetic-order
+```
+
+## NetKet initialization and sampling accuracy
+
+The Marshall initialization adds a checkerboard phase to the RBM's trainable visible biases. Training uses the physical J₁–J₂ Hamiltonian. All runs below used 40 sampled updates and one hidden unit per spin. Exact summation over each trained state and comparison with ED gives the variational energy error per spin. The 3×4 and 4×4 values are medians across three training seeds. [Marshall phase in neural quantum states](https://doi.org/10.1103/PhysRevResearch.2.033075) · [Raw results](netket-estimation.csv)
+
+| Lattice | Random, 512 training samples | Marshall, 512 training samples | Marshall, 2,048 training samples |
+| --- | ---: | ---: | ---: |
+| 3×4 | 0.10032 | 0.00500 | 0.00363 |
+| 4×4 | 0.14254 | 0.00847 | 0.00606 |
+
+To check the energy estimator, each sample count was evaluated with eight independent sets of chains on the same frozen Marshall state trained with 512 samples. The table gives RMS error per spin against the exact expectation of that state.
+
+| Lattice | 512 final samples | 2,048 final samples | 8,192 final samples |
+| --- | ---: | ---: | ---: |
+| 3×4 | 0.00203 | 0.000735 | 0.000385 |
+| 4×4 | 0.00100 | 0.00108 | 0.000415 |
+
+On 4×4, NetKet's mean reported standard error per spin fell from 0.00170 at 512 final samples to 0.000467 at 8,192. Increasing the final sample count refines the estimate of the frozen state. Increasing the training sample count changes the optimized state. [NetKet sampling guide](https://netket.readthedocs.io/en/stable/user-guides/varstate.html)
+
+```sh
+spin-benchmark --rows 4 --cols 4 --j2 0.5 --methods exact netket --netket-initialization marshall --netket-iterations 40 --netket-samples 2048 --netket-measurement-samples 8192
 ```
 
 ## RTX 4080 measurements

@@ -95,6 +95,14 @@ def _cases(args):
                 options[key] = override
         if method == "peps-cuda":
             options["precision"] = args.cuda_precision
+        if method == "netket-mc":
+            for key, value in (
+                ("n_samples", args.netket_samples),
+                ("measurement_samples", args.netket_measurement_samples),
+                ("initialization", args.netket_initialization),
+            ):
+                if value is not None:
+                    options[key] = value
         if args.stage != "tune":
             for rows, cols in sizes:
                 yield "size", method, rows, cols, options
@@ -223,6 +231,9 @@ def main(argv: list[str] | None = None) -> int:
         help="Simple Update sweeps per time step for peps-simple-full",
     )
     parser.add_argument("--netket-iterations", type=_positive_int, dest="iterations")
+    parser.add_argument("--netket-samples", type=_positive_int, help="NetKet samples per training update")
+    parser.add_argument("--netket-measurement-samples", type=_positive_int, help="NetKet samples for final measurements")
+    parser.add_argument("--netket-initialization", choices=("random", "marshall"))
     parser.add_argument("--j1", type=float, default=1.0)
     parser.add_argument("--j2", type=float, default=0.5)
     parser.add_argument("--seed", type=int, default=0)

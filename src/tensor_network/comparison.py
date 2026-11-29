@@ -4,6 +4,7 @@ from itertools import combinations
 from math import isfinite
 from numbers import Integral
 from time import perf_counter
+from typing import Literal
 
 import numpy as np
 import quimb as qu
@@ -36,6 +37,19 @@ def _netket_hamiltonian(nk, model, hilbert):
     )
 
 
+def _marshall_visible_bias(nk, model):
+    import jax.numpy as jnp
+
+    random_bias = nk.models.RBM().visible_bias_init
+    # On ±1 spin inputs this phase gives the Marshall sign up to a global phase.
+    phase = np.array([-0.5j * np.pi if (row + col) % 2 == 0 else 0j for row, col in model.sites])
+
+    def initialize(key, shape, dtype):
+        return random_bias(key, shape, dtype) + jnp.asarray(phase, dtype=dtype)
+
+    return initialize
+
+
 def solve_netket(
     model: Heisenberg2D,
     *,
@@ -44,25 +58,34 @@ def solve_netket(
     learning_rate: float = 0.05,
     diagonal_shift: float = 0.01,
     n_samples: int | None = None,
+    measurement_samples: int | None = None,
+    initialization: Literal["random", "marshall"] = "random",
     max_sites: int = 16,
     seed: int = 0,
 ) -> GroundStateResult:
     """Optimize a complex RBM with stochastic reconfiguration in the smallest |Sz| sector.
 
     The default sums exactly over the sector and uses the given site cap.
-    Providing ``n_samples`` enables Metropolis exchange sampling. NetKet may
-    round the sample count to a multiple of its number of chains and reports
-    an estimate of the final energy's sampling standard error.
+    Providing ``n_samples`` enables Metropolis exchange sampling for training.
+    ``measurement_samples`` changes the sample count after training for the final
+    energy and subsequent measurements on the returned state. NetKet may round
+    counts to a multiple of its number of chains.
+
+    The Marshall initialization seeds the complex RBM with a checkerboard phase
+    for an antiferromagnet. All parameters are trained on the original Hamiltonian.
     """
     if not isinstance(model, Heisenberg2D):
         raise ValueError("the NetKet backend expects a Heisenberg2D model")
     for name, value in (("iterations", iterations), ("alpha", alpha), ("max_sites", max_sites)):
         if isinstance(value, bool) or not isinstance(value, Integral) or value < 1:
             raise ValueError(f"{name} must be a positive integer")
-    if n_samples is not None and (
-        isinstance(n_samples, bool) or not isinstance(n_samples, Integral) or n_samples < 4
-    ):
-        raise ValueError("n_samples must be an integer of at least four")
+    for name, value in (("n_samples", n_samples), ("measurement_samples", measurement_samples)):
+        if value is not None and (isinstance(value, bool) or not isinstance(value, Integral) or value < 4):
+            raise ValueError(f"{name} must be an integer of at least four")
+    if measurement_samples is not None and n_samples is None:
+        raise ValueError("measurement_samples requires sampled training via n_samples")
+    if initialization not in ("random", "marshall"):
+        raise ValueError("initialization must be 'random' or 'marshall'")
     for name, value in (("learning_rate", learning_rate), ("diagonal_shift", diagonal_shift)):
         if not isfinite(value) or value <= 0:
             raise ValueError(f"{name} must be finite and positive")
@@ -81,7 +104,10 @@ def solve_netket(
         inverted_ordering=False,
     )
     hamiltonian = _netket_hamiltonian(nk, model, hilbert)
-    ansatz = nk.models.RBM(alpha=alpha, param_dtype=np.complex128)
+    rbm_options = {"alpha": alpha, "param_dtype": np.complex128}
+    if initialization == "marshall":
+        rbm_options["visible_bias_init"] = _marshall_visible_bias(nk, model)
+    ansatz = nk.models.RBM(**rbm_options)
     if n_samples is None:
         state = nk.vqs.FullSumState(hilbert, ansatz, seed=seed)
     else:
@@ -98,6 +124,8 @@ def solve_netket(
         preconditioner=nk.optimizer.SR(diag_shift=diagonal_shift, holomorphic=False),
     )
     driver.run(n_iter=iterations, show_progress=False)
+    if measurement_samples is not None:
+        state.n_samples = measurement_samples
     stats = state.expect(hamiltonian)
     energy = float(np.real(stats.mean))
     if not isfinite(energy):
