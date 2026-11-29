@@ -26,8 +26,10 @@ SOLVER_OPTIONS = {
     "peps-full": PEPS_OPTIONS,
     "peps-simple-full": {**PEPS_OPTIONS, "warmup_steps_per_tau": 16},
     "yastn": PEPS_OPTIONS,
-    "netket-mc": {"alpha": 1, "iterations": 40, "n_samples": 512},
+    "netket-mc": {"alpha": 1, "iterations": 40, "n_samples": 512, "initialization": "marshall"},
     "peps-cuda": PEPS_OPTIONS,
+    "peps-full-cuda": PEPS_OPTIONS,
+    "peps-simple-full-cuda": {**PEPS_OPTIONS, "warmup_steps_per_tau": 16},
     "yastn-cuda": PEPS_OPTIONS,
 }
 TUNING = {
@@ -39,6 +41,8 @@ TUNING = {
     "yastn": ((3, 2), "bond_dim", (2, 3, 4)),
     "netket-mc": ((3, 2), "n_samples", (256, 512, 2048)),
     "peps-cuda": ((3, 4), "bond_dim", (1, 2, 3, 4)),
+    "peps-full-cuda": ((3, 2), "bond_dim", (2, 3, 4)),
+    "peps-simple-full-cuda": ((3, 2), "bond_dim", (2, 4, 6)),
     "yastn-cuda": ((3, 2), "bond_dim", (2, 3, 4)),
 }
 CPU_METHODS = tuple(method for method in SOLVER_OPTIONS if not method.endswith("-cuda"))
@@ -93,12 +97,24 @@ def _cases(args):
             override = getattr(args, key)
             if key in options and override is not None:
                 options[key] = override
-        if method == "peps-cuda":
+        if method.startswith("peps") and method.endswith("-cuda"):
             options["precision"] = args.cuda_precision
+        if args.peps_bond_dim is not None and "boundary_bond_dim" in options:
+            options["bond_dim"] = args.peps_bond_dim
+        if method.removesuffix("-cuda") in ("peps-full", "peps-simple-full"):
+            for key, value in (
+                ("taus", args.peps_full_taus),
+                ("full_update_fit_steps", args.peps_full_fit_steps),
+                ("full_update_environment_bond_dim", args.peps_full_environment_bond_dim),
+                ("full_update_environment_refresh", args.peps_full_environment_refresh),
+            ):
+                if value is not None:
+                    options[key] = value
         if method == "netket-mc":
             for key, value in (
                 ("n_samples", args.netket_samples),
                 ("measurement_samples", args.netket_measurement_samples),
+                ("chunk_size", args.netket_chunk_size),
                 ("initialization", args.netket_initialization),
             ):
                 if value is not None:
@@ -225,14 +241,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tune-size", type=_shape, help="override the parameter-sweep lattice")
     parser.add_argument("--tune-values", nargs="+", type=_positive_int, help="override values for one tunable method")
     parser.add_argument("--mps-max-sweeps", type=_positive_int, dest="max_sweeps")
+    parser.add_argument("--peps-bond-dim", type=_positive_int, help="PEPS bond cap for the size sweep")
     parser.add_argument("--peps-steps-per-tau", type=_positive_int, dest="steps_per_tau")
     parser.add_argument(
         "--peps-warmup-steps-per-tau", type=_positive_int, dest="warmup_steps_per_tau",
         help="Simple Update sweeps per time step for peps-simple-full",
     )
+    parser.add_argument("--peps-full-taus", type=float, nargs="+", help="Full Update imaginary time steps")
+    parser.add_argument("--peps-full-fit-steps", type=_positive_int, help="Full Update fit iterations per gate")
+    parser.add_argument("--peps-full-environment-bond-dim", type=_positive_int)
+    parser.add_argument("--peps-full-environment-refresh", choices=("term", "group"))
     parser.add_argument("--netket-iterations", type=_positive_int, dest="iterations")
     parser.add_argument("--netket-samples", type=_positive_int, help="NetKet samples per training update")
     parser.add_argument("--netket-measurement-samples", type=_positive_int, help="NetKet samples for final measurements")
+    parser.add_argument("--netket-chunk-size", type=_positive_int, help="maximum NetKet samples evaluated together")
     parser.add_argument("--netket-initialization", choices=("random", "marshall"))
     parser.add_argument("--j1", type=float, default=1.0)
     parser.add_argument("--j2", type=float, default=0.5)

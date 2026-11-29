@@ -36,6 +36,22 @@ def _validate_peps_inputs(
         raise ValueError("taus must contain finite positive time steps.")
 
 
+def _make_simple_update(
+    state: PEPS,
+    hamiltonian: LocalHam2D,
+    *,
+    bond_dim: int,
+) -> SimpleUpdate:
+    return SimpleUpdate(
+        state,
+        hamiltonian,
+        D=int(bond_dim),
+        ordering="sort",
+        compute_energy_final=False,
+        progbar=False,
+    )
+
+
 def _evolve_peps_simple(
     state: PEPS,
     hamiltonian: LocalHam2D,
@@ -44,14 +60,7 @@ def _evolve_peps_simple(
     steps_per_tau: int,
     taus: tuple[float, ...],
 ) -> PEPS:
-    solver = SimpleUpdate(
-        state,
-        hamiltonian,
-        D=int(bond_dim),
-        ordering="sort",
-        compute_energy_final=False,
-        progbar=False,
-    )
+    solver = _make_simple_update(state, hamiltonian, bond_dim=bond_dim)
     for tau in taus:
         solver.evolve(steps_per_tau, tau=tau)
     return solver.state
@@ -67,9 +76,12 @@ def solve_peps(
     seed: int = 0,
     update: Literal["simple", "full", "simple-full"] = "simple",
     full_update_environment_bond_dim: int = 16,
+    full_update_environment_refresh: Literal["term", "group"] = "term",
     full_update_fit_steps: int = 4,
     warmup_steps_per_tau: int = 16,
     warmup_taus: tuple[float, ...] = _DEFAULT_TAUS,
+    device: Literal["cpu", "cuda"] = "cpu",
+    cuda_precision: Literal["float64", "float32"] = "float64",
 ) -> GroundStateResult:
     """Evolve a finite open PEPS on a rectangle of at least 2 × 2 sites.
 
@@ -81,7 +93,13 @@ def solve_peps(
     update prepares a PEPS using ``warmup_taus`` and ``warmup_steps_per_tau``.
     Full update then refines that state with ``taus``, which defaults to
     (0.1, 0.03, 0.01) in this mode. Full update uses a separate environment
-    bond dimension and local fit budget during optimization.
+    bond dimension and local fit budget during optimization. With
+    ``full_update_environment_refresh="group"``, Quimb reuses the boundary
+    environment within groups of gates on disjoint site pairs.
+
+    ``device="cuda"`` requires CUDA-enabled PyTorch. For a hybrid run, the
+    warm-up uses CPU and the Full Update and energy contraction use CUDA.
+    The result state uses NumPy for shared measurement routines.
     """
     if update not in ("simple", "full", "simple-full"):
         raise ValueError("update must be 'simple', 'full', or 'simple-full'")
@@ -92,30 +110,56 @@ def solve_peps(
     _validate_peps_inputs(model, bond_dim, boundary_bond_dim, steps_per_tau, taus)
     if update == "simple-full":
         _validate_peps_inputs(model, bond_dim, boundary_bond_dim, warmup_steps_per_tau, warmup_taus)
+    if device not in ("cpu", "cuda"):
+        raise ValueError("device must be 'cpu' or 'cuda'")
+    if cuda_precision not in ("float64", "float32"):
+        raise ValueError("precision must be 'float64' or 'float32'")
+
+    torch = None
+    if device == "cuda":
+        from .peps_gpu import _require_torch_cuda
+
+        torch = _require_torch_cuda()
+        torch.cuda.synchronize()
 
     start = perf_counter()
     hamiltonian = model.peps_hamiltonian()
     state = PEPS.rand(model.rows, model.cols, bond_dim=int(bond_dim), seed=seed)
-    if update in ("simple", "simple-full"):
+    if update == "simple-full":
         state = _evolve_peps_simple(
             state, hamiltonian, bond_dim=bond_dim,
-            steps_per_tau=warmup_steps_per_tau if update == "simple-full" else steps_per_tau,
-            taus=warmup_taus if update == "simple-full" else taus,
+            steps_per_tau=warmup_steps_per_tau, taus=warmup_taus,
         )
-    if update != "simple":
+    if torch is not None:
+        def to_cuda(array):
+            return torch.as_tensor(array, dtype=getattr(torch, cuda_precision), device="cuda")
+
+        state.apply_to_arrays(to_cuda)
+        hamiltonian.apply_to_arrays(to_cuda)
+    if update == "simple":
+        state = _evolve_peps_simple(
+            state, hamiltonian, bond_dim=bond_dim, steps_per_tau=steps_per_tau, taus=taus,
+        )
+    else:
         from .peps_full import evolve_peps_full
 
         state = evolve_peps_full(
             state, hamiltonian, bond_dim=bond_dim,
             environment_bond_dim=full_update_environment_bond_dim,
+            environment_refresh=full_update_environment_refresh,
             steps_per_tau=steps_per_tau, taus=taus, fit_steps=full_update_fit_steps,
         )
 
     energy = float(_boundary_expectation(state, hamiltonian.terms, boundary_bond_dim))
     if not isfinite(energy):
         raise FloatingPointError("PEPS returned a non-finite energy.")
+    method = "peps" if update == "simple" else f"peps-{update}"
+    if torch is not None:
+        state.apply_to_arrays(lambda tensor: tensor.cpu().numpy())
+        torch.cuda.synchronize()
+        method += "-cuda"
     return GroundStateResult(
-        method="peps" if update == "simple" else f"peps-{update}",
+        method=method,
         energy=energy,
         n_sites=model.n_sites,
         elapsed_seconds=perf_counter() - start,

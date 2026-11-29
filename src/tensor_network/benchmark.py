@@ -9,13 +9,13 @@ from .external_tn import solve_tenpy, solve_yastn
 from .models import Heisenberg2D
 from .observables import magnetic_orders_squared
 from .peps import solve_peps
-from .peps_gpu import solve_peps_cuda
 from .peps_measurement import PEPS_CONTRACTIONS, PEPSEnergyMeasurement, measure_peps_energy
 from .result import GroundStateResult
 from .solvers import solve_exact, solve_mps
 from .toric import ToricCode2D
 
-QUIMB_PEPS_METHODS = ("peps", "peps-full", "peps-simple-full", "peps-cuda")
+QUIMB_PEPS_CPU_METHODS = ("peps", "peps-full", "peps-simple-full")
+QUIMB_PEPS_METHODS = (*QUIMB_PEPS_CPU_METHODS, *(f"{method}-cuda" for method in QUIMB_PEPS_CPU_METHODS))
 HEISENBERG_METHODS = (
     "exact", "mps", *QUIMB_PEPS_METHODS, "tenpy", "yastn", "yastn-cuda", "netket", "qiskit"
 )
@@ -46,6 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--peps-cuda-precision", choices=("float64", "float32"), default="float64")
     parser.add_argument("--peps-full-steps-per-tau", type=int, default=4)
     parser.add_argument("--peps-full-environment-bond-dim", type=int, default=16)
+    parser.add_argument("--peps-full-environment-refresh", choices=("term", "group"), default="term")
     parser.add_argument("--peps-full-fit-steps", type=int, default=4)
     parser.add_argument(
         "--peps-warmup-steps-per-tau", type=int, default=16,
@@ -61,6 +62,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--netket-iterations", type=int, default=100)
     parser.add_argument("--netket-samples", type=int, help="Monte Carlo samples per training update")
     parser.add_argument("--netket-measurement-samples", type=int, help="Monte Carlo samples for final measurements")
+    parser.add_argument("--netket-chunk-size", type=int, help="maximum NetKet samples evaluated together")
     parser.add_argument("--netket-initialization", choices=("random", "marshall"), default="random")
     parser.add_argument("--qiskit-reps", type=int, default=2)
     parser.add_argument("--qiskit-max-iterations", type=int, default=100)
@@ -120,13 +122,13 @@ def main(argv: list[str] | None = None) -> int:
             **peps_options,
             "steps_per_tau": args.peps_full_steps_per_tau,
             "full_update_environment_bond_dim": args.peps_full_environment_bond_dim,
+            "full_update_environment_refresh": args.peps_full_environment_refresh,
             "full_update_fit_steps": args.peps_full_fit_steps,
         }
         solvers = {
             "exact": (solve_exact, {"max_sites": args.exact_max_sites}),
             "mps": (solve_mps, {**mps_options, "bond_dims": args.mps_bond_dims}),
             "peps": (solve_peps, peps_options),
-            "peps-cuda": (solve_peps_cuda, {**peps_options, "precision": args.peps_cuda_precision}),
             "peps-full": (solve_peps, {**full_peps_options, "update": "full"}),
             "peps-simple-full": (
                 solve_peps,
@@ -147,6 +149,7 @@ def main(argv: list[str] | None = None) -> int:
                     "iterations": args.netket_iterations,
                     "n_samples": args.netket_samples,
                     "measurement_samples": args.netket_measurement_samples,
+                    "chunk_size": args.netket_chunk_size,
                     "initialization": args.netket_initialization,
                 },
             ),
@@ -154,6 +157,11 @@ def main(argv: list[str] | None = None) -> int:
                 solve_qiskit, {"reps": args.qiskit_reps, "max_iterations": args.qiskit_max_iterations}
             ),
         }
+        for method in QUIMB_PEPS_CPU_METHODS:
+            solver, options = solvers[method]
+            solvers[f"{method}-cuda"] = (
+                solver, {**options, "device": "cuda", "cuda_precision": args.peps_cuda_precision},
+            )
         results = {}
         stabilizer = None
         for method in methods:

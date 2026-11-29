@@ -25,3 +25,27 @@ class CudaPEPSTests(unittest.TestCase):
                 self.assertAlmostEqual(
                     magnetic_order_squared(cuda), magnetic_order_squared(cpu), places=8
                 )
+
+    def test_full_update_float64_matches_cpu(self):
+        try:
+            _require_torch_cuda()
+        except (ImportError, RuntimeError) as error:
+            self.skipTest(str(error))
+
+        model = Heisenberg2D(2, 2, j2=0.5)
+        for update in ("full", "simple-full"):
+            with self.subTest(update=update):
+                opts = dict(
+                    update=update, steps_per_tau=2, taus=(0.1,),
+                    warmup_steps_per_tau=2, warmup_taus=(0.3,),
+                    full_update_fit_steps=2, full_update_environment_refresh="group",
+                )
+                cpu = solve_peps(model, **opts)
+                cuda = solve_peps(model, **opts, device="cuda")
+
+                self.assertEqual(cuda.method, f"peps-{update}-cuda")
+                self.assertEqual(cuda.state.backend, "numpy")
+                self.assertAlmostEqual(cuda.energy, cpu.energy, places=8)
+                self.assertAlmostEqual(
+                    magnetic_order_squared(cuda), magnetic_order_squared(cpu), places=8
+                )

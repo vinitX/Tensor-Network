@@ -22,7 +22,6 @@ _SOLVERS = {
     "peps-full": solve_peps,
     "peps-simple-full": solve_peps,
     "yastn": solve_yastn,
-    "yastn-cuda": solve_yastn,
     "netket-mc": solve_netket,
 }
 
@@ -46,28 +45,27 @@ def _configure_cuda(memory_mib):
 
 
 def _solve(case, method, options):
-    if method == "peps-cuda":
-        from .peps_gpu import solve_peps_cuda
-
-        solver = solve_peps_cuda
-    else:
-        solver = _SOLVERS.get(method)
-        if solver is None:
-            raise ValueError(f"unknown scaling method {method!r}")
-
-    if method in ("peps-full", "peps-simple-full"):
-        options["update"] = method.removeprefix("peps-")
+    base = method.removesuffix("-cuda")
+    if base in ("peps", "peps-full", "peps-simple-full"):
+        if method.endswith("-cuda"):
+            options["device"] = "cuda"
+            options["cuda_precision"] = options.pop("precision", "float64")
+        if base != "peps":
+            options["update"] = base.removeprefix("peps-")
     if method == "yastn-cuda":
         options["device"] = "cuda"
     if method == "netket-mc" and options.get("n_samples") is None:
         raise ValueError("netket-mc requires n_samples")
 
+    solver = _SOLVERS.get(base)
+    if solver is None:
+        raise ValueError(f"unknown scaling method {method!r}")
     model = Heisenberg2D(case["rows"], case["cols"], j1=case["j1"], j2=case["j2"])
     return solver(model, seed=case["seed"], **options)
 
 
 def _state_metrics(method, state):
-    if method in ("mps", "peps", "peps-full", "peps-simple-full", "peps-cuda"):
+    if method.removesuffix("-cuda") in ("mps", "peps", "peps-full", "peps-simple-full"):
         return {"actual_bond_dim": int(state.max_bond())}
     if method == "tenpy":
         return {"actual_bond_dim": int(max(state.chi))}

@@ -18,6 +18,7 @@ class FullUpdateTests(unittest.TestCase):
         warm = solve_peps(
             model, update="simple-full", **refine,
             warmup_steps_per_tau=4, warmup_taus=(0.3, 0.1),
+            full_update_environment_refresh="group",
         )
         self.assertEqual(warm.method, "peps-simple-full")
         self.assertLess(warm.energy, cold.energy)

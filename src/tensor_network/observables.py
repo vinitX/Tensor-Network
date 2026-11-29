@@ -62,7 +62,7 @@ def spin_correlations(
         values = state.compute_local_expectation(
             terms, normalized=True, return_all=True, optimize="greedy"
         )
-    elif result.method in ("peps", "peps-full", "peps-simple-full", "peps-cuda"):
+    elif result.method.removesuffix("-cuda") in ("peps", "peps-full", "peps-simple-full"):
         sites = result.site_order
         if state.max_bond() == 1:
             return _product_peps_correlations(state, sites)

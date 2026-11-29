@@ -34,10 +34,11 @@ class OptionalComparisonTests(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec("netket"), "requires the NetKet extra")
     def test_netket_sampled_chain_returns_finite_standard_error(self):
         result = solve_netket(
-            Heisenberg2D(1, 3), iterations=3, n_samples=64, measurement_samples=256,
+            Heisenberg2D(1, 3), iterations=3, n_samples=64, measurement_samples=256, chunk_size=32,
         )
 
         self.assertEqual(result.state.n_samples, 256)
+        self.assertEqual(result.state.chunk_size, 32)
         self.assertTrue(np.isfinite(result.energy))
         self.assertIsNotNone(result.energy_standard_error)
         self.assertTrue(np.isfinite(result.energy_standard_error))

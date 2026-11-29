@@ -59,6 +59,7 @@ def solve_netket(
     diagonal_shift: float = 0.01,
     n_samples: int | None = None,
     measurement_samples: int | None = None,
+    chunk_size: int | None = None,
     initialization: Literal["random", "marshall"] = "random",
     max_sites: int = 16,
     seed: int = 0,
@@ -69,7 +70,8 @@ def solve_netket(
     Providing ``n_samples`` enables Metropolis exchange sampling for training.
     ``measurement_samples`` changes the sample count after training for the final
     energy and subsequent measurements on the returned state. NetKet may round
-    counts to a multiple of its number of chains.
+    counts to a multiple of its number of chains. ``chunk_size`` caps the number
+    of samples that NetKet evaluates together to reduce peak memory.
 
     The Marshall initialization seeds the complex RBM with a checkerboard phase
     for an antiferromagnet. All parameters are trained on the original Hamiltonian.
@@ -84,6 +86,11 @@ def solve_netket(
             raise ValueError(f"{name} must be an integer of at least four")
     if measurement_samples is not None and n_samples is None:
         raise ValueError("measurement_samples requires sampled training via n_samples")
+    if chunk_size is not None:
+        if isinstance(chunk_size, bool) or not isinstance(chunk_size, Integral) or chunk_size < 1:
+            raise ValueError("chunk_size must be a positive integer")
+        if n_samples is None:
+            raise ValueError("chunk_size requires sampled training via n_samples")
     if initialization not in ("random", "marshall"):
         raise ValueError("initialization must be 'random' or 'marshall'")
     for name, value in (("learning_rate", learning_rate), ("diagonal_shift", diagonal_shift)):
@@ -115,7 +122,7 @@ def solve_netket(
         sampler = nk.sampler.MetropolisExchange(
             hilbert, graph=graph, n_chains=min(16, n_samples // 4)
         )
-        state = nk.vqs.MCState(sampler, ansatz, n_samples=n_samples, seed=seed)
+        state = nk.vqs.MCState(sampler, ansatz, n_samples=n_samples, chunk_size=chunk_size, seed=seed)
 
     driver = nk.driver.VMC(
         hamiltonian,
