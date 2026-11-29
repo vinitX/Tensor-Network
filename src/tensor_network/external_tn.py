@@ -8,6 +8,7 @@ from typing import Literal
 
 import numpy as np
 
+from ._step_timing import StepObserver, time_step
 from .models import Heisenberg2D, Site, SiteOrder
 from .result import GroundStateResult
 
@@ -22,6 +23,7 @@ def solve_tenpy(
     order: SiteOrder = "snake",
     seed: int = 0,
     max_trunc_err: float | None = None,
+    step_observer: StepObserver | None = None,
 ) -> GroundStateResult:
     """Run U(1)-symmetric two-site DMRG on the flattened lattice.
 
@@ -81,6 +83,8 @@ def solve_tenpy(
     if max_trunc_err is not None:
         options["max_trunc_err"] = max_trunc_err
     engine = TwoSiteDMRGEngine(initial, hamiltonian, options)
+    if step_observer is not None:
+        engine.run_iteration = time_step(engine.run_iteration, "dmrg", step_observer)
     _, state = engine.run()
     energy = float(np.real_if_close(hamiltonian.H_MPO.expectation_value(state)))
     return GroundStateResult(
@@ -112,6 +116,7 @@ def solve_yastn(
     taus: tuple[float, ...] = (0.3, 0.1, 0.03, 0.01),
     seed: int = 0,
     device: Literal["cpu", "cuda"] = "cpu",
+    step_observer: StepObserver | None = None,
 ) -> GroundStateResult:
     """Evolve a finite PEPS with neighborhood tensor updates in YASTN.
 
@@ -149,6 +154,8 @@ def solve_yastn(
     environment = fpeps.EnvNTU(state, which="NN")
     truncation = {"D_total": bond_dim, "tol": 1e-12}
     spin_ops = (spin.I(), spin.sz(), spin.sp(), spin.sm())
+    synchronize = torch.cuda.synchronize if torch is not None else None
+    evolution_step = time_step(fpeps.evolution_step_, "ntu", step_observer, synchronize)
     for tau in taus:
         local_gates = {
             coupling: fpeps.gates.gate_nn_Heisenberg(coupling, tau / 2, *spin_ops).G
@@ -160,7 +167,7 @@ def solve_yastn(
             gates.append(fpeps.Gate(local_gates[coupling], path))
         symmetric_gates = gates + gates[::-1]
         for _ in range(steps_per_tau):
-            fpeps.evolution_step_(
+            evolution_step(
                 environment,
                 symmetric_gates,
                 opts_svd=truncation,

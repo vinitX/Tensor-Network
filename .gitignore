@@ -4,3 +4,5 @@ __pycache__/
 build/
 dist/
 *.csv
+research/scaling/data/*.csv
+research/scaling/data/*.mpack

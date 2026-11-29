@@ -16,7 +16,9 @@ from matplotlib.ticker import NullFormatter, ScalarFormatter
 
 
 HERE = Path(__file__).resolve().parent
+DATA_DIR = HERE / "data"
 FULL_UPDATE_COLOR = "#9b3770"
+COLD_FULL_METHODS = ("peps-full", "peps-full-cuda")
 COLD_FULL_OPTIONS = {
     "taus": [0.3, 0.1, 0.03, 0.01],
     "full_update_environment_bond_dim": 16,
@@ -47,7 +49,7 @@ PEPS_DEVICE_LABELS = {
 
 
 def read_rows(name, *, optional=False):
-    path = HERE / name
+    path = DATA_DIR / name
     if optional and not path.is_file():
         return []
     with path.open(encoding="utf-8", newline="") as stream:
@@ -59,7 +61,7 @@ def _configuration_key(row, options):
     solver_options = {key: value for key, value in options.items() if key not in ("update", "max_sites")}
     if solver_options.get("precision") == "float64":
         solver_options.pop("precision")
-    if row["method"] in ("peps-full", "peps-full-cuda"):
+    if row["method"] in COLD_FULL_METHODS:
         solver_options = COLD_FULL_OPTIONS | solver_options
     return (
         int(row["rows"]), int(row["cols"]), float(row["j1"]), float(row["j2"]),
@@ -109,52 +111,60 @@ def plot_peps_wall_time(rows):
             continue
         options = json.loads(row["options"])
         bond_dim = options["bond_dim"]
-        if bond_dim not in (2, 4):
+        if bond_dim not in (2, 4) or (bond_dim == 4 and method.startswith("yastn")):
             continue
         stage = row.get("stage", "size")
         if stage != "size" and (bond_dim != 4 or stage != "tune"):
             continue
-        if (
-            options["boundary_bond_dim"], options["steps_per_tau"],
-            options.get("precision", "float64"),
-        ) != (16, 4, "float64"):
-            continue
-        if method in ("peps-full", "peps-full-cuda") and any(
-            options.get(key, value) != value for key, value in COLD_FULL_OPTIONS.items()
-        ):
+        if (options["boundary_bond_dim"], options.get("precision", "float64")) != (16, "float64"):
             continue
         n_sites = int(row["rows"]) * int(row["cols"])
+        per_sweep = bond_dim == 4
+        full_update = method in COLD_FULL_METHODS
+        one_sweep = per_sweep and full_update and n_sites >= 18
+        steps_per_tau = 1 if per_sweep and full_update else 4
+        if options["steps_per_tau"] != steps_per_tau:
+            continue
+        if one_sweep and options.get("taus") != [0.3]:
+            continue
+        full_options = COLD_FULL_OPTIONS | {"taus": [0.3]} if one_sweep else COLD_FULL_OPTIONS
+        if full_update and any(
+            options.get(key, value) != value for key, value in full_options.items()
+        ):
+            continue
+        sweeps = 1 if one_sweep else 4 * steps_per_tau
         key = (_configuration_key(row, options), bool(row.get("neel_m2")))
         configuration, samples = runs[bond_dim][method].setdefault(n_sites, (key, []))
         if configuration == key:
-            samples.append(float(row["wall_seconds"]))
+            seconds = float(row["wall_seconds"])
+            samples.append(seconds / sweeps if per_sweep else seconds)
 
-    timings = {
-        bond_dim: {
+    for bond_dim, methods in sorted(runs.items()):
+        per_sweep = bond_dim == 4
+        timings = {
             method: {size: median(samples) for size, (_, samples) in points.items()}
             for method, points in methods.items()
         }
-        for bond_dim, methods in runs.items()
-    }
-    wall_times = [time for methods in timings.values() for sizes in methods.values() for time in sizes.values()]
-    if not wall_times:
-        return
-    low, high = min(wall_times) / 1.15, max(wall_times) * 1.15
-    time_ticks = [time for time in (2, 5, 10, 20, 50, 100, 200, 500) if low <= time <= high]
-    for bond_dim, methods in sorted(timings.items()):
+        wall_times = [seconds for points in timings.values() for seconds in points.values()]
+        low, high = min(wall_times) / 1.15, max(wall_times) * 1.15
+        time_ticks = [
+            seconds for seconds in (0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500)
+            if low <= seconds <= high
+        ]
         fig, ax = plt.subplots(figsize=(8.8, 5.5))
         for method, label in PEPS_DEVICE_LABELS.items():
             _, color = METHODS[method]
             marker, line = ("s", "--") if method.endswith("-cuda") else ("o", "-")
-            completed = sorted(methods.get(method, {}).items())
+            completed = sorted(timings.get(method, {}).items())
             if not completed:
                 continue
             sizes, times = zip(*completed)
             ax.plot(sizes, times, marker=marker, linestyle=line, color=color, ms=5, lw=1.7, label=label)
 
-        ax.set(xlabel="Number of spins, N", ylabel="Wall time (s)", xscale="log", yscale="log", ylim=(low, high))
+        ylabel = "Wall time per sweep (s)" if per_sweep else "Wall time (s)"
+        ax.set(xlabel="Number of spins, N", ylabel=ylabel, xscale="log", yscale="log", ylim=(low, high))
         sizes = sorted({size for points in methods.values() for size in points})
-        ticks = (4, 6, 12, 18, 24, 36, 48)
+        ticks = (4, 6, 9, 12, 18, 24, 30, 36, 48)
         if bond_dim == 2:
             ticks = (4, 6, 9, 12, 16, 20, 24, 36, 64, 100, 256, 576, 1024)
         ax.set_xticks([size for size in ticks if sizes[0] <= size <= sizes[-1]])
@@ -166,16 +176,21 @@ def plot_peps_wall_time(rows):
         ax.grid(True, which="major", alpha=0.2)
         ax.spines[["top", "right"]].set_visible(False)
 
-        fig.legend(*ax.get_legend_handles_labels(), loc="lower center", ncol=3, fontsize=9, frameon=False)
-        fig.suptitle(f"PEPS wall time by lattice size  ·  D = {bond_dim}", y=0.96, fontsize=16, fontweight="bold")
+        fig.legend(
+            *ax.get_legend_handles_labels(), loc="lower center", ncol=2 if per_sweep else 3,
+            fontsize=9, frameon=False,
+        )
+        title = "PEPS wall time per sweep" if per_sweep else "PEPS wall time by lattice size"
+        fig.suptitle(f"{title}  ·  D = {bond_dim}", y=0.96, fontsize=16, fontweight="bold")
         fig.text(
             0.5, 0.875, "Open Heisenberg model  ·  Float64  ·  Boundary bond cap = 16",
             ha="center", fontsize=10,
         )
-        fig.text(
-            0.5, 0.116, "16 sweeps per run. Points show the median of matching completed runs.",
-            ha="center", fontsize=9,
-        )
+        if per_sweep:
+            caption = "SU wall time ÷ 16. FU wall time ÷ 4 below 18 spins. Measured FU sweeps from 18 spins."
+        else:
+            caption = "16 sweeps per run. Points show the median of matching completed runs."
+        fig.text(0.5, 0.116, caption, ha="center", fontsize=9)
         fig.subplots_adjust(left=0.11, right=0.97, bottom=0.24, top=0.82)
         fig.savefig(HERE / f"peps-wall-time-d{bond_dim}.png", dpi=180)
         plt.close(fig)
@@ -196,62 +211,88 @@ def _cpu_series_label(method, options):
         hidden = "N" if alpha == 1 else f"{alpha}N"
         if options.get("initialization") == "marshall":
             name = "NetKet Marshall"
-        return f"{name} ({hidden} hidden, {options['n_samples']} samples)"
+        return f"{name} ({hidden} hidden, {options['n_samples']} samples, {options['iterations']} updates)"
     return f"{name} (D={options['bond_dim']})"
 
 
-def plot_size_and_energy(rows):
+def _cpu_size_curves(rows, metric):
     runs = defaultdict(dict)
+    field = "update_seconds_estimate" if metric == "runtime" else "energy_per_site"
     for row in rows:
         method = row["method"]
         if row["stage"] != "size" or method not in METHODS or method.endswith("-cuda"):
             continue
-        if not row["solver_seconds"] or not row["energy_per_site"]:
+        if metric == "runtime" and (method == "exact" or row["status"] != "ok"):
+            continue
+        if not row.get(field):
             continue
         if (float(row["j1"]), float(row["j2"])) != (1.0, 0.5):
             continue
-        seconds = float(row["solver_seconds"])
-        energy = float(row["energy_per_site"])
-        if seconds > 0 and isfinite(seconds) and isfinite(energy):
-            n_sites = int(row["rows"]) * int(row["cols"])
-            options = json.loads(row["options"])
-            key = _configuration_key(row, options)
-            label = _cpu_series_label(method, options)
-            configuration, samples = runs[method].setdefault((n_sites, label), (key, []))
-            if configuration == key:
-                samples.append((seconds, energy))
+        value = float(row[field])
+        if not isfinite(value) or (metric == "runtime" and value <= 0):
+            continue
+        options = json.loads(row["options"])
+        if metric == "energy" and method in ("peps", "peps-full") and options["bond_dim"] == 2:
+            continue
+        n_sites = int(row["rows"]) * int(row["cols"])
+        key = _configuration_key(row, options)
+        label = _cpu_series_label(method, options)
+        if metric == "runtime" and method == "peps-simple-full":
+            steps = json.loads(row["step_times"])
+            label = f"Quimb Simple → Full (D={options['bond_dim']}, {len(steps['su'])} SU + {len(steps['fu'])} FU)"
+        configuration, samples = runs[method].setdefault((n_sites, label), (key, []))
+        if configuration == key:
+            samples.append(value)
 
-    fig, (size_ax, energy_ax) = plt.subplots(1, 2, figsize=(13, 6.5), sharex=True)
-    for method, (_, color) in METHODS.items():
-        series = defaultdict(list)
-        for (n_sites, label), (_, samples) in runs[method].items():
-            seconds, energies = zip(*samples)
-            series[label].append((n_sites, median(seconds), median(energies)))
-        for label, points in series.items():
-            marker = "o"
-            linestyle = "--" if method == "peps-simple-full" else "-"
-            if method == "peps" and label.startswith("Quimb Simple Update (D=4"):
-                marker, linestyle = "D", ":"
-            sizes, times, energies = zip(*sorted(points))
-            size_ax.plot(sizes, times, marker=marker, linestyle=linestyle, ms=4, lw=1.5, label=label, color=color)
-            energy_ax.plot(sizes, energies, marker=marker, linestyle=linestyle, ms=4, lw=1.5, label=label, color=color)
+    curves = defaultdict(lambda: defaultdict(list))
+    for method, points in runs.items():
+        for (n_sites, label), (_, samples) in points.items():
+            curves[method][label].append((n_sites, median(samples)))
+    return curves
 
-    sizes = sorted({n_sites for points in runs.values() for n_sites, _ in points})
+
+def plot_size_and_energy(rows, *, timing_rows=(), netket_refinement=None):
     ticks = (4, 6, 9, 12, 24, 36, 64, 100, 256, 576, 1024)
-    size_ax.set(title="Runtime", ylabel="Solver time (s)", yscale="log", xscale="log")
-    energy_ax.set(title="Energy", ylabel="Energy per spin, E/N")
-    size_ax.set_xticks([n for n in ticks if sizes[0] <= n <= sizes[-1]])
-    size_ax.xaxis.set_major_formatter(ScalarFormatter())
-    for axes in (size_ax, energy_ax):
-        axes.set_xlabel("Number of spins, N")
-        axes.grid(True, which="major", alpha=0.2)
-        axes.spines[["top", "right"]].set_visible(False)
-
-    fig.suptitle("CPU scaling on open Heisenberg lattices  ·  J₁ = 1, J₂ = 0.5", y=0.95, fontsize=16, fontweight="bold")
-    fig.legend(*energy_ax.get_legend_handles_labels(), loc="lower center", ncol=3, frameon=False, fontsize=9)
-    fig.subplots_adjust(left=0.075, right=0.98, bottom=0.24, top=0.85, wspace=0.23)
-    fig.savefig(HERE / "scaling.png", dpi=150)
-    plt.close(fig)
+    for metric, source, title, ylabel, scale in (
+        ("runtime", timing_rows, "CPU runtime scaling", "Estimated update time (s)", "log"),
+        ("energy", rows, "Energy scaling", "Energy per spin, E/N", "linear"),
+    ):
+        curves = _cpu_size_curves(source, metric)
+        sizes = [n for series in curves.values() for points in series.values() for n, _ in points]
+        if not sizes:
+            continue
+        fig, ax = plt.subplots(figsize=(10.8, 5.7))
+        for method, (_, color) in METHODS.items():
+            for label, points in curves.get(method, {}).items():
+                marker = "o"
+                linestyle = "--" if method == "peps-simple-full" else "-"
+                if method == "peps" and label.startswith("Quimb Simple Update (D=4"):
+                    marker, linestyle = "D", ":"
+                n_sites, values = zip(*sorted(points))
+                ax.plot(
+                    n_sites, values, marker=marker, linestyle=linestyle, ms=4, lw=1.5,
+                    label=label, color=color,
+                )
+        if metric == "energy" and netket_refinement is not None:
+            ax.plot(
+                100, float(netket_refinement["energy_per_spin"]), marker="D", ms=6,
+                color=METHODS["netket-mc"][1], markeredgecolor="white", linestyle="none",
+                label=f"NetKet Marshall (N hidden, {netket_refinement['iterations']} updates)",
+            )
+        ax.set(xlabel="Number of spins, N", ylabel=ylabel, xscale="log", yscale=scale)
+        ax.set_xticks([n for n in ticks if min(sizes) <= n <= max(sizes)])
+        ax.xaxis.set_major_formatter(ScalarFormatter())
+        ax.grid(True, which="major", alpha=0.2)
+        ax.spines[["top", "right"]].set_visible(False)
+        fig.suptitle(title, y=0.96, fontsize=16, fontweight="bold")
+        fig.text(0.5, 0.875, "Open Heisenberg model  ·  J₁ = 1, J₂ = 0.5", ha="center", fontsize=10)
+        if metric == "runtime":
+            fig.text(0.5, 0.126, "Median step time × completed steps. SU and FU timed separately.",
+                     ha="center", fontsize=9)
+        fig.legend(*ax.get_legend_handles_labels(), loc="lower center", ncol=3, frameon=False, fontsize=9)
+        fig.subplots_adjust(left=0.09, right=0.98, bottom=0.27 if metric == "runtime" else 0.24, top=0.82)
+        fig.savefig(HERE / f"scaling-{metric}.png", dpi=150)
+        plt.close(fig)
 
 
 def main():
@@ -268,15 +309,30 @@ def main():
         {**row, "stage": "size"} for row in archived_peps_rows if row["method"] == "peps-full"
     ]
     d4_wall_rows = read_rows("peps-d4-wall.csv", optional=True)
-    trained_d4_rows = read_rows("peps-su-cpu-d4-128-sweeps.csv", optional=True)
+    trained_d4_rows = read_rows("peps-su-cpu-d4-128-sweeps.csv", optional=True) + read_rows(
+        "peps-su-cpu-d4-128-sweeps-extension.csv", optional=True
+    )
     d4_su_rows = trained_d4_rows if any(row["energy_per_site"] for row in trained_d4_rows) else (
         read_rows("peps-su-cpu-d4-sizes.csv", optional=True)
         + [row for row in d4_wall_rows if row["method"] == "peps"]
     )
     warm_size_rows = read_rows("peps-simple-full-cpu-sizes.csv", optional=True)
+    netket_readouts = read_rows("netket-10x10-continuation.csv", optional=True) + read_rows(
+        "netket-10x10-resumed.csv", optional=True
+    )
+    latest_netket_readout = max(
+        (row for row in netket_readouts if row["phase"] == "frozen" and int(row["iterations"]) > 40),
+        key=lambda row: int(row["iterations"]), default=None,
+    )
+    timing_rows = [
+        row
+        for path in sorted(DATA_DIR.glob("step-times-*.csv"))
+        for row in read_rows(path.name)
+    ]
     plot_size_and_energy(
         size_rows + d4_su_rows + warm_size_rows + read_warm_start_size_rows(archived_peps_rows)
-        + [row for row in archived_full_rows if json.loads(row["options"])["bond_dim"] == 2]
+        + [row for row in archived_full_rows if json.loads(row["options"])["bond_dim"] == 2],
+        timing_rows=timing_rows, netket_refinement=latest_netket_readout,
     )
     wall_time_rows = [
         row
@@ -290,6 +346,12 @@ def main():
     ]
     wall_time_rows += [row for row in extended_size_rows if row["method"] == "peps-full"]
     wall_time_rows += archived_full_rows
+    wall_time_rows += [
+        row
+        for path in sorted(DATA_DIR.glob("peps-full-d4-four-sweeps*.csv"))
+        for row in read_rows(path.name)
+    ]
+    wall_time_rows += read_rows("peps-full-d4-one-sweep.csv", optional=True)
     plot_peps_wall_time(d4_wall_rows + wall_time_rows + peps_rows + cuda_rows + cpu_rows)
 
 

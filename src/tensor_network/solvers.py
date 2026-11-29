@@ -9,6 +9,7 @@ import numpy as np
 import quimb.tensor as qtn
 from scipy.sparse.linalg import eigsh
 
+from ._step_timing import StepObserver, time_step
 from .models import SiteOrder, SpinHamiltonian
 from .result import GroundStateResult
 
@@ -46,6 +47,7 @@ def solve_mps(
     tolerance: float = 1e-8,
     order: SiteOrder = "snake",
     seed: int = 0,
+    step_observer: StepObserver | None = None,
 ) -> GroundStateResult:
     """Run two-site DMRG on a lattice flattened in the chosen site order."""
     bond_dims = tuple(bond_dims)
@@ -64,6 +66,8 @@ def solve_mps(
         model.n_sites, bond_dim=bond_dims[0], phys_dim=2, seed=seed, dtype="float64"
     )
     dmrg = qtn.DMRG2(mpo, p0=initial, bond_dims=bond_dims, cutoffs=cutoff)
+    if step_observer is not None:
+        dmrg.sweep = time_step(dmrg.sweep, "dmrg", step_observer)
     converged = dmrg.solve(tol=tolerance, max_sweeps=max_sweeps, verbosity=0)
     return GroundStateResult(
         method="mps",

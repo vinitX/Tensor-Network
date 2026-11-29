@@ -60,6 +60,11 @@ def _solve(case, method, options):
     solver = _SOLVERS.get(base)
     if solver is None:
         raise ValueError(f"unknown scaling method {method!r}")
+    if case.get("time_steps") and base != "exact":
+        def record_step(phase, seconds):
+            _emit("step", step_phase=phase, step_seconds=seconds)
+
+        options["step_observer"] = record_step
     model = Heisenberg2D(case["rows"], case["cols"], j1=case["j1"], j2=case["j2"])
     return solver(model, seed=case["seed"], **options)
 

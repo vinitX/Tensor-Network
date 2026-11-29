@@ -7,9 +7,11 @@ import os
 import platform
 import subprocess
 import sys
+from collections import defaultdict
 from contextlib import suppress
 from math import isfinite
 from pathlib import Path
+from statistics import median
 from tempfile import TemporaryFile
 from time import perf_counter, sleep
 
@@ -50,6 +52,7 @@ FIELDS = (
     "stage", "method", "rows", "cols", "n_sites", "j1", "j2", "seed", "repeat", "options",
     "threads", "timeout_seconds", "memory_mib", "device_memory_mib", "status", "detail",
     "wall_seconds", "solver_seconds", "solve_wall_seconds", "order_seconds", "peak_rss_mib",
+    "step_times", "update_seconds_estimate",
     "peak_device_memory_mib", "failed_phase",
     "actual_bond_dim", "parameters", "converged", "energy_per_site", "energy_se_per_site", "neel_m2",
     "ed_energy_per_site", "energy_error_per_site", "ed_neel_m2", "neel_m2_error", "order_status",
@@ -187,9 +190,12 @@ def _run_case(case, args, environment):
         measurement = "skipped_size" if not case["measure_order"] else "incomplete"
         status = "ok" if process.returncode == 0 else "error"
         detail = ""
+        step_times = defaultdict(list)
         for event in _worker_events(output):
             phase = event.pop("phase")
-            if phase == "error":
+            if phase == "step":
+                step_times[event["step_phase"]].append(event["step_seconds"])
+            elif phase == "error":
                 status = event["status"]
                 detail = event.get("detail", "")
                 row["failed_phase"] = event.get("failed_phase")
@@ -197,6 +203,9 @@ def _run_case(case, args, environment):
                 row.update(event)
                 if phase == "order":
                     measurement = "ok"
+        if step_times:
+            row["step_times"] = json.dumps(step_times)
+            row["update_seconds_estimate"] = sum(len(times) * median(times) for times in step_times.values())
         if limit_status:
             status = limit_status
             if "energy_per_site" not in row:
@@ -269,6 +278,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--device-memory-mib", type=_positive_int, default=4096)
     parser.add_argument("--cuda-precision", choices=("float64", "float32"), default="float64", help="Quimb CUDA precision")
     parser.add_argument("--order-max-sites", type=int, default=16, help="0 skips all order measurements")
+    parser.add_argument("--time-steps", action="store_true", help="record individual sweep or update times")
     parser.add_argument("--exact-max-sites", type=_positive_int, default=20)
     args = parser.parse_args(argv)
     if not isfinite(args.timeout_seconds) or args.timeout_seconds <= 0:
@@ -301,6 +311,7 @@ def main(argv: list[str] | None = None) -> int:
                 method=method, rows=rows, cols=cols, j1=args.j1, j2=args.j2, seed=args.seed,
                 options=options, measure_order=n_sites <= args.order_max_sites,
                 device_memory_mib=args.device_memory_mib if method.endswith("-cuda") else None,
+                time_steps=args.time_steps,
             )
             for repeat in range(1, args.repeats + 1):
                 stop_key = (stage, method)
@@ -325,7 +336,7 @@ def main(argv: list[str] | None = None) -> int:
                     result["energy_error_per_site"] = result["energy_per_site"] - reference[0]
                     if reference[1] is not None and "neel_m2" in result:
                         result["neel_m2_error"] = result["neel_m2"] - reference[1]
-                row = {key: value for key, value in case.items() if key != "measure_order"}
+                row = {key: value for key, value in case.items() if key not in ("measure_order", "time_steps")}
                 row.update(metadata, stage=stage, n_sites=n_sites, repeat=repeat, options=json.dumps(options))
                 writer.writerow({**row, **result})
                 stream.flush()

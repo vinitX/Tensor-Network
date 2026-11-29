@@ -10,6 +10,7 @@ import numpy as np
 import quimb as qu
 from scipy.optimize import minimize
 
+from ._step_timing import StepObserver
 from .models import Heisenberg2D
 from .result import GroundStateResult
 
@@ -63,6 +64,7 @@ def solve_netket(
     initialization: Literal["random", "marshall"] = "random",
     max_sites: int = 16,
     seed: int = 0,
+    step_observer: StepObserver | None = None,
 ) -> GroundStateResult:
     """Optimize a complex RBM with stochastic reconfiguration in the smallest |Sz| sector.
 
@@ -130,7 +132,26 @@ def solve_netket(
         variational_state=state,
         preconditioner=nk.optimizer.SR(diag_shift=diagonal_shift, holomorphic=False),
     )
-    driver.run(n_iter=iterations, show_progress=False)
+    if step_observer is None:
+        driver.run(n_iter=iterations, show_progress=False)
+    else:
+        import jax
+
+        class IterationTimer(nk.callbacks.AbstractCallback):
+            step: int | None = None
+            started: float = 0.0
+
+            def on_step_start(self, step, log_data, driver):
+                if step != self.step:
+                    jax.block_until_ready(driver.state.parameters)
+                    self.started = perf_counter()
+                    self.step = step
+
+            def on_step_end(self, step, log_data, driver):
+                jax.block_until_ready(driver.state.parameters)
+                step_observer("nqs", perf_counter() - self.started)
+
+        driver.run(n_iter=iterations, show_progress=False, callback=IterationTimer())
     if measurement_samples is not None:
         state.n_samples = measurement_samples
     stats = state.expect(hamiltonian)

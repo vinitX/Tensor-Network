@@ -7,6 +7,7 @@ from typing import Literal
 
 from quimb.tensor import LocalHam2D, PEPS, SimpleUpdate
 
+from ._step_timing import StepObserver, time_step
 from .models import Heisenberg2D
 from .peps_measurement import _boundary_expectation
 from .result import GroundStateResult
@@ -59,8 +60,12 @@ def _evolve_peps_simple(
     bond_dim: int,
     steps_per_tau: int,
     taus: tuple[float, ...],
+    step_observer: StepObserver | None = None,
+    synchronize=None,
 ) -> PEPS:
     solver = _make_simple_update(state, hamiltonian, bond_dim=bond_dim)
+    if step_observer is not None:
+        solver.sweep = time_step(solver.sweep, "su", step_observer, synchronize)
     for tau in taus:
         solver.evolve(steps_per_tau, tau=tau)
     return solver.state
@@ -82,6 +87,7 @@ def solve_peps(
     warmup_taus: tuple[float, ...] = _DEFAULT_TAUS,
     device: Literal["cpu", "cuda"] = "cpu",
     cuda_precision: Literal["float64", "float32"] = "float64",
+    step_observer: StepObserver | None = None,
 ) -> GroundStateResult:
     """Evolve a finite open PEPS on a rectangle of at least 2 × 2 sites.
 
@@ -129,6 +135,7 @@ def solve_peps(
         state = _evolve_peps_simple(
             state, hamiltonian, bond_dim=bond_dim,
             steps_per_tau=warmup_steps_per_tau, taus=warmup_taus,
+            step_observer=step_observer,
         )
     if torch is not None:
         def to_cuda(array):
@@ -136,9 +143,11 @@ def solve_peps(
 
         state.apply_to_arrays(to_cuda)
         hamiltonian.apply_to_arrays(to_cuda)
+    synchronize = torch.cuda.synchronize if torch is not None else None
     if update == "simple":
         state = _evolve_peps_simple(
             state, hamiltonian, bond_dim=bond_dim, steps_per_tau=steps_per_tau, taus=taus,
+            step_observer=step_observer, synchronize=synchronize,
         )
     else:
         from .peps_full import evolve_peps_full
@@ -148,6 +157,7 @@ def solve_peps(
             environment_bond_dim=full_update_environment_bond_dim,
             environment_refresh=full_update_environment_refresh,
             steps_per_tau=steps_per_tau, taus=taus, fit_steps=full_update_fit_steps,
+            step_observer=step_observer, synchronize=synchronize,
         )
 
     energy = float(_boundary_expectation(state, hamiltonian.terms, boundary_bond_dim))

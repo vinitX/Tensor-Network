@@ -5,6 +5,8 @@ from typing import Literal
 
 from quimb.tensor import FullUpdate, LocalHam2D, PEPS
 
+from ._step_timing import StepObserver, time_step
+
 
 def _make_full_update(
     state: PEPS,
@@ -53,12 +55,16 @@ def evolve_peps_full(
     environment_bond_dim: int = 16,
     environment_refresh: Literal["term", "group"] = "term",
     fit_steps: int = 4,
+    step_observer: StepObserver | None = None,
+    synchronize=None,
 ) -> PEPS:
     """Evolve a copy using capped boundary environments for the local fits."""
     solver = _make_full_update(
         state, hamiltonian, bond_dim=bond_dim, environment_bond_dim=environment_bond_dim,
         environment_refresh=environment_refresh, fit_steps=fit_steps,
     )
+    if step_observer is not None:
+        solver.sweep = time_step(solver.sweep, "fu", step_observer, synchronize)
     for tau in taus:
         solver.evolve(int(steps_per_tau), tau=tau)
     return solver.state

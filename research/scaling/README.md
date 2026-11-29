@@ -8,7 +8,7 @@ The CSV energy and order error columns use a completed ED reference for the same
 
 ## Largest tested sizes
 
-These are the largest lattices that returned energies on the measured ladders. MPS size runs use M = 16 with a six-sweep cap. PEPS size runs use D = 2 and four sweeps per time step unless stated otherwise. Times are single-run solver measurements. The initial sweep used a 30 s worker deadline and a 4 GiB RSS cap. [CPU sweep](cpu.csv) · [Extended sizes and bond dimensions](large.csv) · [CUDA sweep](cuda.csv) · [Longer-deadline CUDA runs](cuda-extended.csv)
+These are the largest lattices that returned energies on the measured ladders. MPS size runs use M = 16 with a six-sweep cap. PEPS size runs use D = 2 and four sweeps per time step unless stated otherwise. Times are single-run solver measurements. The initial sweep used a 30 s worker deadline and a 4 GiB RSS cap. [CPU sweep](data/cpu.csv) · [Extended sizes and bond dimensions](data/large.csv) · [CUDA sweep](data/cuda.csv) · [Longer-deadline CUDA runs](data/cuda-extended.csv)
 
 | Method | Largest lattice with energy | Solver time (s) | Sweep outcome |
 | --- | ---: | ---: | --- |
@@ -20,17 +20,41 @@ These are the largest lattices that returned energies on the measured ladders. M
 | Quimb Full Update | 6×6 | 199.15 | Largest size tested in the five-minute sweep |
 | YASTN NTU, CPU | 6×6 | 63.88 | Largest size tested in the five-minute sweep |
 | YASTN NTU, CUDA | 3×3 | 273.48 | Returned energy. The Néel-order measurement reached the five-minute deadline. |
-| NetKet sampled | 10×10 | 33.87 | Ladder endpoint at 40 updates and 512 samples |
+| NetKet sampled | 10×10 | 223.10 | Marshall size sweep at 40 updates and 512 samples |
 
-![Solver time and energy per spin versus lattice size](scaling.png)
+![Estimated CPU update time versus lattice size](scaling-runtime.png)
 
-The overview plots energies and solver times from the CPU size sweeps. Where multiple runs used the same lattice and solver settings, the plot shows their median energy and runtime. D = 2 Simple Update, cold-start Full Update, and YASTN each ran 16 sweeps, four at each of τ = 0.3, 0.1, 0.03, and 0.01. The D = 4 Simple Update series uses 128 sweeps, 32 at each of those time steps. Each cold FU gate allowed up to four local fit iterations. Both DMRG solvers had a six-sweep cap, while NetKet ran 40 optimizer updates from Marshall initialization. Sparse ED solves for one lowest eigenpair and stops on convergence. [Five-minute size sweep](size-300s.csv) · [Five-minute PEPS sweep](peps-300s.csv) · [D = 4 Simple Update sweep](peps-su-cpu-d4-128-sweeps.csv) · [Marshall scaling sweep](netket-marshall-scaling.csv)
+![Energy per spin versus lattice size](scaling-energy.png)
 
-The dashed Simple → Full curve shows 13 shapes at D = 2 from 2×2 through 10×10. Solver time includes the 64-sweep SU warm-up, the measured FU sweeps, and the energy evaluation. Nine new runs used two FU sweeps at τ = 0.1 and 0.03, grouped environment refresh, and one local fit iteration per gate. The earlier 3×4, 6×6, 8×8, and 10×10 points used six, three, one, and two FU sweeps, respectively. The 8×8 and 10×10 points use measured checkpoints from trials that reached the deadline while attempting further sweeps. [New size sweep](peps-simple-full-cpu-sizes.csv) · [Warm-start data](peps-warm-start.csv) · [Larger-lattice results](#larger-lattices)
+The runtime plot estimates update time as the median measured step time multiplied by the number of completed steps. For SU → FU, it computes that product for each phase and adds the two estimates. The estimate covers sweeps or optimizer updates and excludes setup and final measurements. DMRG uses the sweeps it completed under the six-sweep cap. Each point uses completed CPU runs with step timings. [Raw step timings](data/)
+
+D = 2 Simple Update, cold-start Full Update, and YASTN ran 16 sweeps, four at each of τ = 0.3, 0.1, 0.03, and 0.01. D = 4 Simple Update uses 128 sweeps, 32 at each time step. Each cold FU gate allowed up to four local fit iterations. NetKet ran 40 optimizer updates from Marshall initialization, with a separate 200-update point in the energy plot. Sparse ED provides the small-lattice energy reference. The energy plot shows D = 4 standalone SU and the D = 2 SU → FU refinement. [Five-minute size sweep](data/size-300s.csv) · [Five-minute PEPS sweep](data/peps-300s.csv) · [D = 4 Simple Update sweep](data/peps-su-cpu-d4-128-sweeps.csv) · [Marshall scaling sweep](data/netket-marshall-scaling.csv)
+
+The D = 4 Simple Update curve uses 4×6 at 24 spins and width-three strips at 36 and 48 spins. The 16-sweep 6×6 trial hit the five-minute deadline during the solve. At 128 sweeps, solver time was 75.16 s on 4×6 and 16.84 s on 3×16. [D = 4 extension](data/peps-su-cpu-d4-128-sweeps-extension.csv) · [16-sweep size sweep](data/peps-su-cpu-d4-sizes.csv)
+
+### Warm-start sweep counts
+
+The dashed Simple → Full curves use D = 2 and 64 SU sweeps on all 13 lattices, with 16 SU sweeps at each time step. The timing pass used one FU sweep at each of τ = 0.1 and 0.03, grouped environment refresh, and one local fit iteration per gate. Energy points at 8×8 and 10×10 use measured checkpoints from trials that reached the deadline during further refinement. [Energy sweep](data/peps-simple-full-cpu-sizes.csv) · [Warm-start data](data/peps-warm-start.csv) · [Larger-lattice data](data/peps-warm-scaling.csv) · [Step timing pass](data/step-times-simple-full.csv)
+
+| Lattice | SU sweeps | FU sweeps in energy plot | FU sweeps in runtime plot |
+| --- | ---: | ---: | ---: |
+| 2×2 | 64 | 2 | 2 |
+| 3×2 | 64 | 2 | 2 |
+| 3×3 | 64 | 2 | 2 |
+| 3×4 | 64 | 6 | 2 |
+| 4×4 | 64 | 2 | 2 |
+| 4×5 | 64 | 2 | 2 |
+| 4×6 | 64 | 2 | 2 |
+| 5×6 | 64 | 2 | 2 |
+| 6×6 | 64 | 3 | 2 |
+| 6×8 | 64 | 2 | 2 |
+| 8×8 | 64 | 1 | 2 |
+| 8×10 | 64 | 2 | 2 |
+| 10×10 | 64 | 2 | 2 |
 
 ## Accuracy and solver budgets
 
-The [CPU sweep](cpu.csv) varies one parameter at a time within each listed comparison. The table shows absolute deviations from ED on the same lattice. The MPS runs use six sweeps and the PEPS runs use four sweeps per time step.
+The [CPU sweep](data/cpu.csv) varies one parameter at a time within each listed comparison. The table shows absolute deviations from ED on the same lattice. The MPS runs use six sweeps and the PEPS runs use four sweeps per time step.
 
 | Method and lattice | Budget | Solver time (s) | Energy error per site | Néel m² error |
 | --- | ---: | ---: | ---: | ---: |
@@ -41,15 +65,15 @@ The [CPU sweep](cpu.csv) varies one parameter at a time within each listed compa
 | Quimb Full Update, 3×2 | D = 2 | 2.03 | 0.04224 | 0.01687 |
 | Quimb Full Update, 3×2 | D = 4 | 1.75 | 0.02104 | 0.01174 |
 
-On 6×6, Quimb reached M = 64 in 11.94 s and TeNPy reached M = 128 in 11.14 s. Their energies per site were −0.476179 and −0.478317, with Néel m² of 0.09058 and 0.09302. These are measurements of the prepared states. TeNPy uses `max_trunc_err=1.0` in the sweep to retain low-rank approximations. [Extended bond-dimension sweep](large.csv)
+On 6×6, Quimb reached M = 64 in 11.94 s and TeNPy reached M = 128 in 11.14 s. Their energies per site were −0.476179 and −0.478317, with Néel m² of 0.09058 and 0.09302. These are measurements of the prepared states. TeNPy uses `max_trunc_err=1.0` in the sweep to retain low-rank approximations. [Extended bond-dimension sweep](data/large.csv)
 
-The 3×4 Simple Update sweep illustrates the effect of optimization budget. At D = 4, increasing from four to sixteen sweeps per time step lowered energy error per site from 0.1970 to 0.00524 and Néel m² error from 0.0909 to 0.0114. Solver time rose from 0.80 s to 1.96 s. D = 8 returned an energy in 20.04 s, and the order measurement hit the case timeout. On 6×6, the D = 3 order measurement hit the RSS budget after the solver returned energy. The D = 1 recheck in `large.csv` uses the exact product-state moments. [PEPS refinement sweep](peps-refinement.csv)
+The 3×4 Simple Update sweep illustrates the effect of optimization budget. At D = 4, increasing from four to sixteen sweeps per time step lowered energy error per site from 0.1970 to 0.00524 and Néel m² error from 0.0909 to 0.0114. Solver time rose from 0.80 s to 1.96 s. D = 8 returned an energy in 20.04 s, and the order measurement hit the case timeout. On 6×6, the D = 3 order measurement hit the RSS budget after the solver returned energy. The D = 1 recheck in `data/large.csv` uses the exact product-state moments. [PEPS refinement sweep](data/peps-refinement.csv)
 
 ### Simple Update convergence by bond dimension
 
 A D = 4 PEPS can represent any D = 2 state by padding its virtual bonds with zeros. Simple Update evolves a particular initial state and truncates each gate with a local environment approximation. The 16-sweep D = 4 runs sometimes remained far from their eventual energy. Padding the same random D = 2 start to D = 4 with small noise in the new entries improved the short D = 4 run in seven of eight cases. [Finite-PEPS convergence procedure](https://arxiv.org/pdf/1405.3259#page=10) · [Quimb bond expansion](https://quimb.readthedocs.io/en/main/autoapi/quimb/tensor/tensor_core/index.html#quimb.tensor.tensor_core.TensorNetwork.expand_bond_dimension)
 
-The table reports two-seed median energy errors per spin against ED. The PEPS states were contracted to dense vectors row by row to measure their exact energies. At 64 sweeps, D = 4 had lower energy in seven of eight matched runs, with the 3×3 seed-0 run still improving. At 128 sweeps, D = 4 had lower energy in all eight. On 3×4 at 128 sweeps, median Néel m² error was 0.01858 at D = 2 and 0.01161 at D = 4. [Exact-observable controls](peps-su-accuracy-d2-d4.csv) · [16-sweep timing data](peps-su-cpu-d4-sizes.csv)
+The table reports two-seed median energy errors per spin against ED. The PEPS states were contracted to dense vectors row by row to measure their exact energies. At 64 sweeps, D = 4 had lower energy in seven of eight matched runs, with the 3×3 seed-0 run still improving. At 128 sweeps, D = 4 had lower energy in all eight. On 3×4 at 128 sweeps, median Néel m² error was 0.01858 at D = 2 and 0.01161 at D = 4. [Exact-observable controls](data/peps-su-accuracy-d2-d4.csv) · [16-sweep timing data](data/peps-su-cpu-d4-sizes.csv)
 
 | Lattice | D = 2, 16 sweeps | D = 4, 16 sweeps | D = 2, 128 sweeps | D = 4, 128 sweeps |
 | --- | ---: | ---: | ---: | ---: |
@@ -60,7 +84,7 @@ The table reports two-seed median energy errors per spin against ED. The PEPS st
 
 ## Full Update after Simple Update
 
-The warm start runs sixteen Simple Update sweeps at each of τ = 0.3, 0.1, 0.03, and 0.01. The matched refinement control starts from the same prepared state and runs two more sweeps at each of τ = 0.1, 0.03, and 0.01 using either Simple or Full Update. The cold Full Update baseline runs four sweeps at each of the original four time steps from the seeded random PEPS. All PEPS errors below use exact dense contractions of the final states against ED. Solver time includes state preparation and the boundary-MPS energy evaluation. [Warm-start benchmark data](peps-warm-start.csv)
+The warm start runs sixteen Simple Update sweeps at each of τ = 0.3, 0.1, 0.03, and 0.01. The matched refinement control starts from the same prepared state and runs two more sweeps at each of τ = 0.1, 0.03, and 0.01 using either Simple or Full Update. The cold Full Update baseline runs four sweeps at each of the original four time steps from the seeded random PEPS. All PEPS errors below use exact dense contractions of the final states against ED. Solver time includes state preparation and the boundary-MPS energy evaluation. [Warm-start benchmark data](data/peps-warm-start.csv)
 
 | 3×4 method | Bond cap | Solver time (s) | Energy error per spin | Néel m² error |
 | --- | ---: | ---: | ---: | ---: |
@@ -91,7 +115,7 @@ The 64-sweep schedule uses sixteen sweeps each at τ = 0.3, 0.1, 0.03, and 0.01.
 
 FU uses an environment bond cap of 16, grouped environment refresh, and up to two local fit iterations per gate. Each FU stage at τ = 0.1, 0.03, and 0.01 needs two consecutive two-sweep blocks with energy changes of at most 0.0002 per spin. A per-run FU time budget of 180 s can stop the trial earlier. Continued SU from each checkpoint replays the FU time steps as a control. The runs use one CPU thread. These tolerances and time steps are benchmark settings.
 
-All four 3×4 trials at D = 4 reached the FU stopping criterion. The coarse SU schedule hit its 24-sweep cap for both seeds. Energies and Néel m² below come from exact contraction, with errors relative to ED. Wall time includes SU preparation, FU, and energy and order measurements through the final FU checkpoint. [Checkpoint data](peps-adaptive-handoff.csv)
+All four 3×4 trials at D = 4 reached the FU stopping criterion. The coarse SU schedule hit its 24-sweep cap for both seeds. Energies and Néel m² below come from exact contraction, with errors relative to ED. Wall time includes SU preparation, FU, and energy and order measurements through the final FU checkpoint. [Checkpoint data](data/peps-adaptive-handoff.csv)
 
 | Seed | SU sweeps | FU sweeps | SU checkpoint energy error per spin | Continued SU error | SU → FU error | Final Néel m² error | Wall time (s) |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -102,7 +126,7 @@ All four 3×4 trials at D = 4 reached the FU stopping criterion. The coarse SU s
 
 The coarse handoff needed more FU sweeps on both seeds. The 64-sweep schedule gave the lower energy for each seed, while the coarse handoff gave seed 1 a lower order-parameter error. The final energy gap between seeds exceeded the difference between SU schedules on either seed. Both seeds continued improving past the first few FU sweeps.
 
-On 6×6 at D = 2, the adaptive schedule switched after 40 SU sweeps. The final energies below use boundary cap 32. The stopping rule used cap 16, which agreed within 0.000003 per spin at the handoff and final checkpoints. [6×6 checkpoint data](peps-adaptive-6x6.csv)
+On 6×6 at D = 2, the adaptive schedule switched after 40 SU sweeps. The final energies below use boundary cap 32. The stopping rule used cap 16, which agreed within 0.000003 per spin at the handoff and final checkpoints. [6×6 checkpoint data](data/peps-adaptive-6x6.csv)
 
 | SU schedule, seed 0 | SU sweeps | FU sweeps | SU checkpoint E/N | Continued SU E/N | SU → FU E/N | Wall time (s) | FU stop |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -112,13 +136,13 @@ On 6×6 at D = 2, the adaptive schedule switched after 40 SU sweeps. The final e
 Most of the energy decrease from the SU checkpoint also came from continuing SU. FU lowered E/N by another 0.00073 with the adaptive handoff and 0.00045 with the fixed schedule. The two final FU energies differed by 0.00011 per spin. Both outcomes use a single seed on 6×6 and the benchmark's fixed D.
 
 ```sh
-python research/scaling/peps_handoff.py --handoffs coarse legacy --output research/scaling/peps-adaptive-handoff.csv
-python research/scaling/peps_handoff.py --rows 6 --cols 6 --bond-dim 2 --seeds 0 --output research/scaling/peps-adaptive-6x6.csv
+python research/scaling/peps_handoff.py --handoffs coarse legacy --output research/scaling/data/peps-adaptive-handoff.csv
+python research/scaling/peps_handoff.py --rows 6 --cols 6 --bond-dim 2 --seeds 0 --output research/scaling/data/peps-adaptive-6x6.csv
 ```
 
 ### Larger lattices
 
-Each pair starts from the same seeded Simple Update checkpoint and refines with the same time steps. The SU warm-up uses sixteen sweeps at each of four time steps, or 64 sweeps and 7.04 total imaginary time, unless noted. The FU schedule uses one sweep per time step. The schedules start at τ = 0.1 and add 0.03 and 0.01 when the selected sweep count permits. Energies on 4×4 use exact contraction of the PEPS, and larger-lattice energies use boundary-MPS contraction. Solver seconds include the warm-up, the listed Full Update sweeps, and their final energy measurement. The worker deadline covers the controls and contraction checks too. [Raw PEPS scaling data](peps-warm-scaling.csv)
+Each pair starts from the same seeded Simple Update checkpoint and refines with the same time steps. The SU warm-up uses sixteen sweeps at each of four time steps, or 64 sweeps and 7.04 total imaginary time, unless noted. The FU schedule uses one sweep per time step. The schedules start at τ = 0.1 and add 0.03 and 0.01 when the selected sweep count permits. Energies on 4×4 use exact contraction of the PEPS, and larger-lattice energies use boundary-MPS contraction. Solver seconds include the warm-up, the listed Full Update sweeps, and their final energy measurement. The worker deadline covers the controls and contraction checks too. [Raw PEPS scaling data](data/peps-warm-scaling.csv)
 
 | Lattice | D | Full Update settings | SU checkpoint E/N | Continued SU E/N | SU → FU E/N | Solver time (s) |
 | --- | ---: | --- | ---: | ---: | ---: | ---: |
@@ -137,7 +161,7 @@ These runs measure short refinements at fixed D. Full Update fits each imaginary
 
 ## NetKet initialization and sampling accuracy
 
-The Marshall initialization adds a checkerboard phase to the RBM's trainable visible biases. Training uses the physical J₁–J₂ Hamiltonian. All runs below used 40 sampled updates and one hidden unit per spin. Exact summation over each trained state and comparison with ED gives the variational energy error per spin. The 3×4 and 4×4 values are medians across three training seeds. [Marshall phase in neural quantum states](https://doi.org/10.1103/PhysRevResearch.2.033075) · [Raw results](netket-estimation.csv)
+The Marshall initialization adds a checkerboard phase to the RBM's trainable visible biases. Training uses the physical J₁–J₂ Hamiltonian. All runs below used 40 sampled updates and one hidden unit per spin. Exact summation over each trained state and comparison with ED gives the variational energy error per spin. The 3×4 and 4×4 values are medians across three training seeds. [Marshall phase in neural quantum states](https://doi.org/10.1103/PhysRevResearch.2.033075) · [Raw results](data/netket-estimation.csv)
 
 | Lattice | Random, 512 training samples | Marshall, 512 training samples | Marshall, 2,048 training samples |
 | --- | ---: | ---: | ---: |
@@ -157,23 +181,40 @@ On 4×4, NetKet's mean reported standard error per spin fell from 0.00170 at 512
 spin-benchmark --rows 4 --cols 4 --j2 0.5 --methods exact netket --netket-initialization marshall --netket-iterations 40 --netket-samples 2048 --netket-measurement-samples 8192
 ```
 
+### NetKet continuation
+
+The archived 10×10 run saved the energy and its standard error. Replaying its 40 updates with seed 0 reproduced the archived estimate of −0.3815786994 per spin exactly. The continuation used kernel stochastic reconfiguration with the same RBM, 512 samples per update, learning rate 0.05, and diagonal shift 0.01. Updates 121–200 started from the saved 120-update variational and sampler state. [Continuation data](data/netket-10x10-continuation.csv) · [Resumed run](data/netket-10x10-resumed.csv) · [NetKet serialization guide](https://netket.readthedocs.io/en/latest/user-guides/varstate.html)
+
+| Updates | Frozen-state E/N | Standard error per spin |
+| ---: | ---: | ---: |
+| 40 | −0.382586 | 0.000798 |
+| 120 | −0.433427 | 0.000572 |
+| 200 | −0.446096 | 0.000459 |
+
+Each frozen-state check used 4,096 samples from separate chains, with 64 discarded samples per chain. The 200-update point appears separately in the energy figure. The [final checkpoint](data/netket-10x10-resumed-200.mpack) can be loaded to continue training.
+
+```sh
+python research/scaling/netket_continue.py --iterations 120 --output research/scaling/data/netket-10x10-continuation.csv
+python research/scaling/netket_continue.py --resume research/scaling/data/netket-10x10-continuation-120.mpack --completed-iterations 120 --iterations 200 --output research/scaling/data/netket-10x10-resumed.csv
+```
+
 ## RTX 4080 measurements
 
 ![CPU and GPU PEPS wall time versus number of spins at D = 2](peps-wall-time-d2.png)
 
-![CPU and GPU PEPS wall time versus number of spins at D = 4](peps-wall-time-d4.png)
+![CPU and GPU PEPS wall time per sweep versus number of spins at D = 4](peps-wall-time-d4.png)
 
-The two plots share a wall-time scale and use completed FP64 runs with 16 sweeps total and boundary bond cap 16. Each point is the median over runs with the same lattice, solver settings, and measurement workload. Both Full Update curves start from seeded random tensors and use environment cap 16, per-gate environment refresh, and up to four local fit iterations per gate. Wall time includes worker startup, energy evaluation, and Néel-order measurement where scheduled. [D = 2 SU and NTU data](peps-300s.csv) · [D = 4 SU and NTU data](peps-d4-wall.csv) · [GPU FU at D = 2](peps-full-cuda-d2.csv) · [GPU FU at D = 4](peps-full-cuda-d4.csv)
+Both plots use completed FP64 runs with boundary bond cap 16 and medians for matching runs. At D = 2, wall time covers all 16 sweeps. At D = 4, the plot divides SU wall time by 16 and FU wall time by four below 18 spins. From 18 spins, it uses the measured one-sweep FU runs at τ = 0.3. Full Update starts from seeded random tensors and uses environment cap 16, per-gate environment refresh, and up to four local fit iterations per gate. Wall time includes worker startup and final measurements. Dividing a multi-sweep run spreads those overheads across sweeps, while a measured one-sweep run includes them in full. [D = 2 SU and NTU data](data/peps-300s.csv) · [D = 4 SU data](data/peps-d4-wall.csv) · [GPU FU at D = 2](data/peps-full-cuda-d2.csv) · [Four-sweep FU at D = 4](data/peps-full-d4-four-sweeps.csv) · [One-sweep FU at D = 4](data/peps-full-d4-one-sweep.csv)
 
-The CPU Full Update curve combines the original size and tuning sweeps, the fixed-budget 3×4 run, and new measurements at 2×2 and 3×3. [CPU sweep](cpu.csv) · [Extended size sweep](size-300s.csv) · [3×4 run](peps-warm-start.csv) · [New D = 2 timings](peps-full-cpu-d2.csv) · [New D = 4 timing](peps-full-cpu-d4.csv)
+The D = 2 CPU Full Update curve combines the original and extended size sweeps with measurements at 2×2 and 3×3. [CPU sweep](data/cpu.csv) · [Extended size sweep](data/size-300s.csv) · [D = 2 timings](data/peps-full-cpu-d2.csv)
 
-At D = 2, Full Update took 25.25 s on CPU and 108.16 s on the RTX at 4×4. The RTX completed 4×5 in 188.44 s and reached the five-minute deadline at 4×6 and 6×6. The three-run GPU medians at 2×2, 3×2, and 3×3 were 8.14 s, 15.13 s, and 29.98 s. At D = 4, the 3×4 run took 157.55 s on CPU and 180.39 s on the RTX. [2×2 and 3×2 repeats](peps-full-cuda-d2-small-repeats.csv) · [3×3 repeats](peps-full-cuda-d2-repeat.csv) · [4×5 run](peps-full-cuda-d2-n20.csv) · [6×6 run](peps-full-cuda-d2-n36.csv)
+At D = 2, Full Update took 25.25 s on CPU and 108.16 s on the RTX at 4×4. The RTX completed 4×5 in 188.44 s and reached the five-minute deadline at 4×6 and 6×6. The three-run GPU medians at 2×2, 3×2, and 3×3 were 8.14 s, 15.13 s, and 29.98 s. [2×2 and 3×2 repeats](data/peps-full-cuda-d2-small-repeats.csv) · [3×3 repeats](data/peps-full-cuda-d2-repeat.csv) · [4×5 run](data/peps-full-cuda-d2-n20.csv) · [6×6 run](data/peps-full-cuda-d2-n36.csv)
 
 At D = 2, CPU was faster at every matched lattice for Simple Update and NTU. At the largest matched sizes, Quimb Simple Update took 43.62 s on CPU and 224.02 s on the RTX at 24×24. YASTN NTU took 5.71 s on CPU and 153.99 s on the RTX at 3×2.
 
-At D = 4, Quimb Simple Update completed six CPU and RTX pairs on width-three strips through 3×16. Wall time was 10.15 s on CPU and 32.31 s on the RTX at 3×16, with 7.74 s and 26.29 s respectively in the solver. The 4×4 run hit the 4 GiB budget on both devices during the solve. YASTN NTU at 2×2 took 6.29 s on CPU and 286.45 s on the RTX. At 3×2, its CPU run took 18.47 s and its RTX run reached the five-minute deadline. No matched D = 4 case favored the GPU. [D = 4 timings](peps-d4-wall.csv)
+At D = 4, Quimb Simple Update completed six CPU and RTX pairs on width-three strips through 3×16. Wall time was 10.15 s on CPU and 32.31 s on the RTX at 3×16, with 7.74 s and 26.29 s respectively in the solver. The 4×4 run hit the 4 GiB budget on both devices during the solve. [D = 4 timings](data/peps-d4-wall.csv)
 
-Quimb Simple Update used the same initial state, D = 2, boundary bond cap 16, and four sweeps per time step for each CPU and CUDA pair. Across all matched FP64 runs, energy per site agreed within 2 × 10⁻¹¹ and measured Néel m² within 3 × 10⁻¹¹. [CUDA sweep](cuda.csv)
+Quimb Simple Update used the same initial state, D = 2, boundary bond cap 16, and four sweeps per time step for each CPU and CUDA pair. Across all matched FP64 runs, energy per site agreed within 2 × 10⁻¹¹ and measured Néel m² within 3 × 10⁻¹¹. [CUDA sweep](data/cuda.csv)
 
 | Lattice | CPU solver time (s) | CUDA solver time (s) | Peak Torch allocation (MiB) |
 | --- | ---: | ---: | ---: |
@@ -182,43 +223,66 @@ Quimb Simple Update used the same initial state, D = 2, boundary bond cap 16, an
 | 6×6 | 1.77 | 13.50 | 15.2 |
 | 8×8 | 3.33 | 24.87 | 16.7 |
 
-For Quimb at 3×4 and D = 4, float32 reduced CUDA solver time from 4.03 s to 2.95 s and peak Torch allocation from 42.3 MiB to 25.3 MiB. Energy per site changed by 4.06 × 10⁻⁶ and Néel m² by 2.20 × 10⁻⁶. The matching CPU solver run took 0.80 s. In the shorter 2×2 YASTN run, CPU and CUDA energies per site agreed within 5 × 10⁻¹⁵, with solver times of 0.81 s and 24.99 s. [Float32 check](cuda-float32.csv) · [Short YASTN CPU/CUDA pair](yastn-small.csv)
+For Quimb at 3×4 and D = 4, float32 reduced CUDA solver time from 4.03 s to 2.95 s and peak Torch allocation from 42.3 MiB to 25.3 MiB. Energy per site changed by 4.06 × 10⁻⁶ and Néel m² by 2.20 × 10⁻⁶. The matching CPU solver run took 0.80 s. In the shorter 2×2 YASTN run, CPU and CUDA energies per site agreed within 5 × 10⁻¹⁵, with solver times of 0.81 s and 24.99 s. [Float32 check](data/cuda-float32.csv) · [Short YASTN CPU/CUDA pair](data/yastn-small.csv)
 
 ### Full Update on CUDA
 
 Quimb supports CUDA tensors for the Full Update environments and local least-squares solves. Use `peps-full-cuda` for a cold start or `peps-simple-full-cuda` for CPU Simple Update followed by CUDA Full Update. In Python, use `solve_peps(model, update="simple-full", device="cuda")`. The CPU and CUDA comparisons use float64. PyTorch's CUDA least-squares driver assumes full rank, so ill-conditioned local fits can behave differently from CPU. [Quimb 2D algorithms](https://quimb.readthedocs.io/en/latest/tensor/tensor-2d.html) · [PyTorch least squares](https://docs.pytorch.org/docs/stable/generated/torch.linalg.lstsq.html)
 
-On 3×4 at D = 4, three matched runs used 64 CPU SU sweeps and two FU sweeps at τ = 0.1 with grouped environment refresh. Energy per spin agreed within 8 × 10⁻¹³. The CPU median was 14.18 s in the solver and 16.52 s wall time. The RTX median was 15.77 s in the solver and 22.93 s wall time. The solver ranges were 13.66–14.41 s on CPU and 15.67–32.26 s on the RTX. [Matched FU timing data](peps-fu-cuda-repeat.csv)
+On 3×4 at D = 4, three matched runs used 64 CPU SU sweeps and two FU sweeps at τ = 0.1 with grouped environment refresh. Energy per spin agreed within 8 × 10⁻¹³. The CPU median was 14.18 s in the solver and 16.52 s wall time. The RTX median was 15.77 s in the solver and 22.93 s wall time. The solver ranges were 13.66–14.41 s on CPU and 15.67–32.26 s on the RTX. [Matched FU timing data](data/peps-fu-cuda-repeat.csv)
 
 ```sh
-spin-scale --output fu-cuda-repeat.csv --stage size --methods peps-simple-full peps-simple-full-cuda --sizes 3x4 --repeats 3 --peps-bond-dim 4 --peps-steps-per-tau 2 --peps-full-taus 0.1 --peps-full-environment-refresh group --peps-full-fit-steps 2 --order-max-sites 0
+spin-scale --output research/scaling/data/fu-cuda-repeat.csv --stage size --methods peps-simple-full peps-simple-full-cuda --sizes 3x4 --repeats 3 --peps-bond-dim 4 --peps-steps-per-tau 2 --peps-full-taus 0.1 --peps-full-environment-refresh group --peps-full-fit-steps 2 --order-max-sites 0
 ```
+
+### Four-sweep Full Update at D = 4
+
+On 3×4, the 16-sweep and four-sweep solver times were 156.16 s and 37.33 s on CPU, and 176.19 s and 42.11 s on the RTX. Each device showed a 4.18× reduction. The larger timing runs use four sweeps, skip Néel-order measurement, and use a five-minute deadline and 8 GiB memory caps. [16-sweep CPU data](data/peps-warm-start.csv) · [16-sweep GPU data](data/peps-full-cuda-d4.csv) · [Four-sweep data](data/peps-full-d4-four-sweeps.csv)
+
+| Lattice | Sweeps | CPU wall time | RTX wall time |
+| --- | ---: | ---: | ---: |
+| 3×4 | 4 | 38.75 s | 45.97 s |
+| 3×6 | 4 | 167.40 s | 175.12 s |
+| 3×8 | 4 | Five-minute limit | Five-minute limit |
+| 4×4 | 4 | 8 GiB host cap | 8 GiB device cap |
+| 3×6 | 1 | 46.78 s | 47.96 s |
+| 3×8 | 1 | 93.61 s | 98.51 s |
+| 3×10 | 1 | 161.58 s | 172.34 s |
+
+CPU wall time was lower in every completed pair. At 3×6, the one-sweep solver took 45.08 s on CPU and 43.02 s on the RTX. The process overhead put the CPU ahead on wall time. The one-sweep CPU and RTX energies agreed within machine precision on the three larger strips. [3×8 four-sweep attempt](data/peps-full-d4-four-sweeps-long.csv) · [4×4 attempt](data/peps-full-d4-four-sweeps-wide.csv) · [One-sweep probes](data/peps-full-d4-one-sweep.csv)
+
+The small 3×2 four-sweep runs differed by 0.15819 in energy per spin. A CPU diagnostic found that 180 of its 360 local fits had numerical rank 32 in a 64-dimensional system. This is consistent with the full-rank assumption of PyTorch's CUDA least-squares driver. On 3×4 and 3×6, the four-sweep CPU and RTX energies agreed within 4 × 10⁻¹² per spin. [PyTorch 2.8 least squares](https://docs.pytorch.org/docs/2.8/generated/torch.linalg.lstsq.html)
 
 ## Reproduce
 
-Install the package and the optional backends from the [main README](../../README.md). The Quimb and YASTN CUDA cases use CUDA-enabled PyTorch. The sampled NetKet sweep uses CPU JAX. [PyTorch installation](https://pytorch.org/get-started/locally/) · [NetKet installation](https://netket.readthedocs.io/en/stable/install.html)
+Install the package and the optional backends from the [main README](../../README.md). The Quimb and YASTN CUDA cases use CUDA-enabled PyTorch. The sampled NetKet sweep uses CPU JAX. Benchmark CSVs live in the [data directory](data/). [PyTorch installation](https://pytorch.org/get-started/locally/) · [NetKet installation](https://netket.readthedocs.io/en/stable/install.html)
 
 ```sh
-spin-scale --output cpu-repeat.csv --stage size --sizes 2x2 3x2 3x3 3x4 4x4 4x5 4x6 6x6 6x8 8x8 10x10 --timeout-seconds 300
-spin-scale --output mps-repeat.csv --stage tune --methods exact mps --tune-size 4x4 --tune-values 4 8 16 32 64
-spin-scale --output cuda-repeat.csv --stage size --methods peps-cuda yastn-cuda --sizes 3x2 3x4 4x4 4x5 4x6 6x6 8x8 10x10 --timeout-seconds 300
-spin-scale --output large-repeat.csv --stage size --methods mps tenpy --sizes 10x10 16x16 24x24 32x32 --timeout-seconds 300
-spin-scale --output peps-repeat.csv --stage tune --methods exact peps --tune-size 3x4 --tune-values 2 3 4 6 8 --peps-steps-per-tau 16 --timeout-seconds 300
-spin-scale --output quimb-300s-repeat.csv --stage size --methods peps peps-cuda --sizes 16x16 24x24 32x32 --timeout-seconds 300
-spin-scale --output yastn-300s-repeat.csv --stage size --methods yastn yastn-cuda --sizes 2x2 3x3 3x4 4x6 --timeout-seconds 300
-spin-scale --output quimb-d4-repeat.csv --stage size --methods peps peps-cuda --sizes 3x2 3x4 3x6 3x8 3x12 3x16 4x4 --peps-bond-dim 4 --timeout-seconds 300
-spin-scale --output yastn-d4-repeat.csv --stage size --methods yastn yastn-cuda --sizes 2x2 3x2 --peps-bond-dim 4 --timeout-seconds 300
-spin-scale --output research/scaling/peps-full-cuda-d2.csv --stage size --methods peps-full-cuda --peps-bond-dim 2 --sizes 2x2 3x2 3x3 3x4 4x4 4x6 --timeout-seconds 300
-spin-scale --output research/scaling/peps-full-cuda-d4.csv --stage size --methods peps-full-cuda --peps-bond-dim 4 --sizes 2x2 3x2 3x4 --timeout-seconds 300
-spin-scale --output research/scaling/peps-full-cuda-d2-repeat.csv --stage size --methods peps-full-cuda --peps-bond-dim 2 --sizes 3x3 --repeats 2 --timeout-seconds 300
-spin-scale --output research/scaling/peps-full-cuda-d2-small-repeats.csv --stage size --methods peps-full-cuda --peps-bond-dim 2 --sizes 2x2 3x2 --repeats 2 --timeout-seconds 300
-spin-scale --output research/scaling/peps-full-cuda-d2-n20.csv --stage size --methods peps-full-cuda --peps-bond-dim 2 --sizes 4x5 --timeout-seconds 300
-spin-scale --output research/scaling/peps-full-cuda-d2-n36.csv --stage size --methods peps-full-cuda --peps-bond-dim 2 --sizes 6x6 --timeout-seconds 300
-spin-scale --output research/scaling/peps-full-cpu-d2.csv --stage size --methods peps-full --peps-bond-dim 2 --sizes 2x2 3x3 --timeout-seconds 300
-spin-scale --output research/scaling/peps-full-cpu-d4.csv --stage size --methods peps-full --peps-bond-dim 4 --sizes 2x2 --timeout-seconds 300
-spin-scale --output research/scaling/peps-su-cpu-d4-sizes.csv --stage size --methods peps --peps-bond-dim 4 --sizes 2x2 3x2 3x3 3x4 4x4 4x5 4x6 6x6 6x8 --order-max-sites 0 --memory-mib 8192 --timeout-seconds 300
-spin-scale --output research/scaling/peps-su-cpu-d4-128-sweeps.csv --stage size --methods peps --peps-bond-dim 4 --peps-steps-per-tau 32 --sizes 2x2 3x2 3x3 3x4 4x4 4x5 4x6 3x6 3x8 3x12 3x16 --order-max-sites 0 --memory-mib 8192 --timeout-seconds 300
-spin-scale --output research/scaling/peps-simple-full-cpu-sizes.csv --stage size --methods peps-simple-full --peps-bond-dim 2 --peps-steps-per-tau 1 --peps-full-taus 0.1 0.03 --peps-full-environment-bond-dim 16 --peps-full-fit-steps 1 --peps-full-environment-refresh group --sizes 2x2 3x2 3x3 4x4 4x5 4x6 5x6 6x8 8x10 --order-max-sites 0 --timeout-seconds 300
+spin-scale --output research/scaling/data/cpu-repeat.csv --stage size --sizes 2x2 3x2 3x3 3x4 4x4 4x5 4x6 6x6 6x8 8x8 10x10 --timeout-seconds 300
+spin-scale --output research/scaling/data/mps-repeat.csv --stage tune --methods exact mps --tune-size 4x4 --tune-values 4 8 16 32 64
+spin-scale --output research/scaling/data/cuda-repeat.csv --stage size --methods peps-cuda yastn-cuda --sizes 3x2 3x4 4x4 4x5 4x6 6x6 8x8 10x10 --timeout-seconds 300
+spin-scale --output research/scaling/data/large-repeat.csv --stage size --methods mps tenpy --sizes 10x10 16x16 24x24 32x32 --timeout-seconds 300
+spin-scale --output research/scaling/data/peps-repeat.csv --stage tune --methods exact peps --tune-size 3x4 --tune-values 2 3 4 6 8 --peps-steps-per-tau 16 --timeout-seconds 300
+spin-scale --output research/scaling/data/quimb-300s-repeat.csv --stage size --methods peps peps-cuda --sizes 16x16 24x24 32x32 --timeout-seconds 300
+spin-scale --output research/scaling/data/yastn-300s-repeat.csv --stage size --methods yastn yastn-cuda --sizes 2x2 3x3 3x4 4x6 --timeout-seconds 300
+spin-scale --output research/scaling/data/quimb-d4-repeat.csv --stage size --methods peps peps-cuda --sizes 3x2 3x4 3x6 3x8 3x12 3x16 4x4 --peps-bond-dim 4 --timeout-seconds 300
+spin-scale --output research/scaling/data/yastn-d4-repeat.csv --stage size --methods yastn yastn-cuda --sizes 2x2 3x2 --peps-bond-dim 4 --timeout-seconds 300
+spin-scale --output research/scaling/data/peps-full-cuda-d2.csv --stage size --methods peps-full-cuda --peps-bond-dim 2 --sizes 2x2 3x2 3x3 3x4 4x4 4x6 --timeout-seconds 300
+spin-scale --output research/scaling/data/peps-full-cuda-d4.csv --stage size --methods peps-full-cuda --peps-bond-dim 4 --sizes 2x2 3x2 3x4 --timeout-seconds 300
+spin-scale --output research/scaling/data/peps-full-d4-four-sweeps.csv --stage size --methods peps-full peps-full-cuda --peps-bond-dim 4 --peps-steps-per-tau 1 --sizes 2x2 3x2 3x3 3x4 3x6 --order-max-sites 0 --memory-mib 8192 --device-memory-mib 8192 --timeout-seconds 300
+spin-scale --output research/scaling/data/peps-full-d4-four-sweeps-long.csv --stage size --methods peps-full peps-full-cuda --peps-bond-dim 4 --peps-steps-per-tau 1 --sizes 3x8 --order-max-sites 0 --memory-mib 8192 --device-memory-mib 8192 --timeout-seconds 300
+spin-scale --output research/scaling/data/peps-full-d4-four-sweeps-wide.csv --stage size --methods peps-full peps-full-cuda --peps-bond-dim 4 --peps-steps-per-tau 1 --sizes 4x4 --order-max-sites 0 --memory-mib 8192 --device-memory-mib 8192 --timeout-seconds 300
+spin-scale --output research/scaling/data/peps-full-d4-one-sweep.csv --stage size --methods peps-full peps-full-cuda --peps-bond-dim 4 --peps-steps-per-tau 1 --peps-full-taus 0.3 --sizes 3x6 3x8 3x10 --order-max-sites 0 --memory-mib 8192 --device-memory-mib 8192 --timeout-seconds 300
+spin-scale --output research/scaling/data/peps-full-cuda-d2-repeat.csv --stage size --methods peps-full-cuda --peps-bond-dim 2 --sizes 3x3 --repeats 2 --timeout-seconds 300
+spin-scale --output research/scaling/data/peps-full-cuda-d2-small-repeats.csv --stage size --methods peps-full-cuda --peps-bond-dim 2 --sizes 2x2 3x2 --repeats 2 --timeout-seconds 300
+spin-scale --output research/scaling/data/peps-full-cuda-d2-n20.csv --stage size --methods peps-full-cuda --peps-bond-dim 2 --sizes 4x5 --timeout-seconds 300
+spin-scale --output research/scaling/data/peps-full-cuda-d2-n36.csv --stage size --methods peps-full-cuda --peps-bond-dim 2 --sizes 6x6 --timeout-seconds 300
+spin-scale --output research/scaling/data/peps-full-cpu-d2.csv --stage size --methods peps-full --peps-bond-dim 2 --sizes 2x2 3x3 --timeout-seconds 300
+spin-scale --output research/scaling/data/peps-full-cpu-d4.csv --stage size --methods peps-full --peps-bond-dim 4 --sizes 2x2 --timeout-seconds 300
+spin-scale --output research/scaling/data/peps-su-cpu-d4-sizes.csv --stage size --methods peps --peps-bond-dim 4 --sizes 2x2 3x2 3x3 3x4 4x4 4x5 4x6 6x6 6x8 --order-max-sites 0 --memory-mib 8192 --timeout-seconds 300
+spin-scale --output research/scaling/data/peps-su-cpu-d4-128-sweeps.csv --stage size --methods peps --peps-bond-dim 4 --peps-steps-per-tau 32 --sizes 2x2 3x2 3x3 3x4 4x4 4x5 4x6 3x6 3x8 3x12 3x16 --order-max-sites 0 --memory-mib 8192 --timeout-seconds 300
+spin-scale --output research/scaling/data/peps-simple-full-cpu-sizes.csv --stage size --methods peps-simple-full --peps-bond-dim 2 --peps-steps-per-tau 1 --peps-full-taus 0.1 0.03 --peps-full-environment-bond-dim 16 --peps-full-fit-steps 1 --peps-full-environment-refresh group --sizes 2x2 3x2 3x3 4x4 4x5 4x6 5x6 6x8 8x10 --order-max-sites 0 --timeout-seconds 300
+spin-scale --output research/scaling/data/step-times-simple-full.csv --stage size --time-steps --methods peps-simple-full --peps-steps-per-tau 1 --peps-full-taus 0.1 0.03 --peps-full-fit-steps 1 --peps-full-environment-refresh group --sizes 2x2 3x2 3x3 3x4 4x4 4x5 4x6 5x6 6x6 6x8 8x8 8x10 10x10 --order-max-sites 0
 ```
 
 Use `spin-scale --help` to adjust the lattice ladder, bond dimensions or other tuning values, sweeps, CPU threads, and memory and timing budgets. `--repeats` records multiple launches for each case. With Matplotlib installed, `python research/scaling/plot.py` regenerates the figures and includes the local timing CSVs where available.
