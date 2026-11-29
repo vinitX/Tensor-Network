@@ -15,7 +15,7 @@ from .result import GroundStateResult
 from .solvers import solve_exact, solve_mps
 from .toric import ToricCode2D
 
-QUIMB_PEPS_METHODS = ("peps", "peps-full", "peps-cuda")
+QUIMB_PEPS_METHODS = ("peps", "peps-full", "peps-simple-full", "peps-cuda")
 HEISENBERG_METHODS = (
     "exact", "mps", *QUIMB_PEPS_METHODS, "tenpy", "yastn", "yastn-cuda", "netket", "qiskit"
 )
@@ -47,6 +47,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--peps-full-steps-per-tau", type=int, default=4)
     parser.add_argument("--peps-full-environment-bond-dim", type=int, default=16)
     parser.add_argument("--peps-full-fit-steps", type=int, default=4)
+    parser.add_argument(
+        "--peps-warmup-steps-per-tau", type=int, default=16,
+        help="Simple Update sweeps per time step for peps-simple-full",
+    )
     parser.add_argument(
         "--peps-contractions", nargs="+", choices=PEPS_CONTRACTIONS,
         help="remeasure final Quimb PEPS states without retraining",
@@ -110,19 +114,24 @@ def main(argv: list[str] | None = None) -> int:
             "boundary_bond_dim": args.peps_boundary_bond_dim,
             "steps_per_tau": args.peps_steps_per_tau,
         }
+        full_peps_options = {
+            **peps_options,
+            "steps_per_tau": args.peps_full_steps_per_tau,
+            "full_update_environment_bond_dim": args.peps_full_environment_bond_dim,
+            "full_update_fit_steps": args.peps_full_fit_steps,
+        }
         solvers = {
             "exact": (solve_exact, {"max_sites": args.exact_max_sites}),
             "mps": (solve_mps, {**mps_options, "bond_dims": args.mps_bond_dims}),
             "peps": (solve_peps, peps_options),
             "peps-cuda": (solve_peps_cuda, {**peps_options, "precision": args.peps_cuda_precision}),
-            "peps-full": (
+            "peps-full": (solve_peps, {**full_peps_options, "update": "full"}),
+            "peps-simple-full": (
                 solve_peps,
                 {
-                    **peps_options,
-                    "update": "full",
-                    "steps_per_tau": args.peps_full_steps_per_tau,
-                    "full_update_environment_bond_dim": args.peps_full_environment_bond_dim,
-                    "full_update_fit_steps": args.peps_full_fit_steps,
+                    **full_peps_options,
+                    "update": "simple-full",
+                    "warmup_steps_per_tau": args.peps_warmup_steps_per_tau,
                 },
             ),
             "tenpy": (solve_tenpy, {**mps_options, "bond_dim": args.mps_bond_dims[-1]}),

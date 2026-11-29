@@ -24,10 +24,9 @@ SOLVER_OPTIONS = {
     "tenpy": {"bond_dim": 16, "max_sweeps": 6, "max_trunc_err": 1.0},
     "peps": PEPS_OPTIONS,
     "peps-full": PEPS_OPTIONS,
+    "peps-simple-full": {**PEPS_OPTIONS, "warmup_steps_per_tau": 16},
     "yastn": PEPS_OPTIONS,
-    "netket": {"alpha": 1, "iterations": 100},
     "netket-mc": {"alpha": 1, "iterations": 40, "n_samples": 512},
-    "qiskit": {"reps": 1, "max_iterations": 40},
     "peps-cuda": PEPS_OPTIONS,
     "yastn-cuda": PEPS_OPTIONS,
 }
@@ -36,10 +35,9 @@ TUNING = {
     "tenpy": ((4, 4), "bond_dim", (4, 8, 16, 32, 64, 128, 256)),
     "peps": ((3, 4), "bond_dim", (1, 2, 3, 4)),
     "peps-full": ((3, 2), "bond_dim", (2, 3, 4)),
+    "peps-simple-full": ((3, 2), "bond_dim", (2, 4, 6)),
     "yastn": ((3, 2), "bond_dim", (2, 3, 4)),
-    "netket": ((3, 2), "alpha", (1, 2, 4)),
     "netket-mc": ((3, 2), "n_samples", (256, 512, 2048)),
-    "qiskit": ((3, 2), "reps", (1, 2, 3)),
     "peps-cuda": ((3, 4), "bond_dim", (1, 2, 3, 4)),
     "yastn-cuda": ((3, 2), "bond_dim", (2, 3, 4)),
 }
@@ -91,14 +89,12 @@ def _cases(args):
         if method == "exact":
             continue
         options = SOLVER_OPTIONS[method].copy()
-        for key in ("steps_per_tau", "max_sweeps", "iterations", "max_iterations"):
+        for key in ("steps_per_tau", "warmup_steps_per_tau", "max_sweeps", "iterations"):
             override = getattr(args, key)
             if key in options and override is not None:
                 options[key] = override
         if method == "peps-cuda":
             options["precision"] = args.cuda_precision
-        if method in ("netket", "qiskit"):
-            options["max_sites"] = getattr(args, f"{method}_max_sites")
         if args.stage != "tune":
             for rows, cols in sizes:
                 yield "size", method, rows, cols, options
@@ -222,21 +218,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tune-values", nargs="+", type=_positive_int, help="override values for one tunable method")
     parser.add_argument("--mps-max-sweeps", type=_positive_int, dest="max_sweeps")
     parser.add_argument("--peps-steps-per-tau", type=_positive_int, dest="steps_per_tau")
+    parser.add_argument(
+        "--peps-warmup-steps-per-tau", type=_positive_int, dest="warmup_steps_per_tau",
+        help="Simple Update sweeps per time step for peps-simple-full",
+    )
     parser.add_argument("--netket-iterations", type=_positive_int, dest="iterations")
-    parser.add_argument("--qiskit-max-iterations", type=_positive_int, dest="max_iterations")
     parser.add_argument("--j1", type=float, default=1.0)
     parser.add_argument("--j2", type=float, default=0.5)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--repeats", type=_positive_int, default=1)
     parser.add_argument("--threads", type=_positive_int, default=1)
-    parser.add_argument("--timeout-seconds", type=float, default=45.0)
+    parser.add_argument(
+        "--timeout-seconds", type=float, default=300.0,
+        help="wall time limit per case in seconds (default: %(default)g)",
+    )
     parser.add_argument("--memory-mib", type=_positive_int, default=4096)
     parser.add_argument("--device-memory-mib", type=_positive_int, default=4096)
     parser.add_argument("--cuda-precision", choices=("float64", "float32"), default="float64", help="Quimb CUDA precision")
     parser.add_argument("--order-max-sites", type=int, default=16, help="0 skips all order measurements")
     parser.add_argument("--exact-max-sites", type=_positive_int, default=20)
-    parser.add_argument("--netket-max-sites", type=_positive_int, default=16)
-    parser.add_argument("--qiskit-max-sites", type=_positive_int, default=12)
     args = parser.parse_args(argv)
     if not isfinite(args.timeout_seconds) or args.timeout_seconds <= 0:
         parser.error("--timeout-seconds must be finite and positive")

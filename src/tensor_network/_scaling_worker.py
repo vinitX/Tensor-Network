@@ -6,7 +6,7 @@ import sys
 from time import perf_counter
 from traceback import print_exc
 
-from .comparison import solve_netket, solve_qiskit
+from .comparison import solve_netket
 from .external_tn import solve_tenpy, solve_yastn
 from .models import Heisenberg2D
 from .observables import magnetic_order_squared
@@ -20,11 +20,10 @@ _SOLVERS = {
     "tenpy": solve_tenpy,
     "peps": solve_peps,
     "peps-full": solve_peps,
+    "peps-simple-full": solve_peps,
     "yastn": solve_yastn,
     "yastn-cuda": solve_yastn,
-    "netket": solve_netket,
     "netket-mc": solve_netket,
-    "qiskit": solve_qiskit,
 }
 
 
@@ -56,8 +55,8 @@ def _solve(case, method, options):
         if solver is None:
             raise ValueError(f"unknown scaling method {method!r}")
 
-    if method == "peps-full":
-        options["update"] = "full"
+    if method in ("peps-full", "peps-simple-full"):
+        options["update"] = method.removeprefix("peps-")
     if method == "yastn-cuda":
         options["device"] = "cuda"
     if method == "netket-mc" and options.get("n_samples") is None:
@@ -68,13 +67,13 @@ def _solve(case, method, options):
 
 
 def _state_metrics(method, state):
-    if method in ("mps", "peps", "peps-full", "peps-cuda"):
+    if method in ("mps", "peps", "peps-full", "peps-simple-full", "peps-cuda"):
         return {"actual_bond_dim": int(state.max_bond())}
     if method == "tenpy":
         return {"actual_bond_dim": int(max(state.chi))}
     if method in ("yastn", "yastn-cuda"):
         return {"actual_bond_dim": int(max(state.get_bond_dimensions().values()))}
-    if method in ("netket", "netket-mc"):
+    if method == "netket-mc":
         return {"parameters": int(state.n_parameters)}
     return {}
 

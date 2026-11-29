@@ -12,6 +12,10 @@ from .peps_measurement import _boundary_expectation
 from .result import GroundStateResult
 
 
+_DEFAULT_TAUS = (0.3, 0.1, 0.03, 0.01)
+_REFINEMENT_TAUS = (0.1, 0.03, 0.01)
+
+
 def _validate_peps_inputs(
     model: Heisenberg2D,
     bond_dim: int,
@@ -59,11 +63,13 @@ def solve_peps(
     bond_dim: int = 2,
     boundary_bond_dim: int = 16,
     steps_per_tau: int | None = None,
-    taus: tuple[float, ...] = (0.3, 0.1, 0.03, 0.01),
+    taus: tuple[float, ...] | None = None,
     seed: int = 0,
-    update: Literal["simple", "full"] = "simple",
+    update: Literal["simple", "full", "simple-full"] = "simple",
     full_update_environment_bond_dim: int = 16,
     full_update_fit_steps: int = 4,
+    warmup_steps_per_tau: int = 16,
+    warmup_taus: tuple[float, ...] = _DEFAULT_TAUS,
 ) -> GroundStateResult:
     """Evolve a finite open PEPS on a rectangle of at least 2 × 2 sites.
 
@@ -71,28 +77,36 @@ def solve_peps(
     ``boundary_bond_dim`` controls the approximate contraction used to
     estimate total energy on the final state. Each time step in ``taus``
     is used for ``steps_per_tau`` sweeps (20 for simple update and 4 for
-    full update by default). Full update uses a separate environment bond
-    dimension and local fit budget during optimization.
+    full update by default). With ``update="simple-full"``, the simple
+    update prepares a PEPS using ``warmup_taus`` and ``warmup_steps_per_tau``.
+    Full update then refines that state with ``taus``, which defaults to
+    (0.1, 0.03, 0.01) in this mode. Full update uses a separate environment
+    bond dimension and local fit budget during optimization.
     """
-    if update not in ("simple", "full"):
-        raise ValueError("update must be 'simple' or 'full'")
+    if update not in ("simple", "full", "simple-full"):
+        raise ValueError("update must be 'simple', 'full', or 'simple-full'")
     if steps_per_tau is None:
         steps_per_tau = 20 if update == "simple" else 4
+    if taus is None:
+        taus = _REFINEMENT_TAUS if update == "simple-full" else _DEFAULT_TAUS
     _validate_peps_inputs(model, bond_dim, boundary_bond_dim, steps_per_tau, taus)
+    if update == "simple-full":
+        _validate_peps_inputs(model, bond_dim, boundary_bond_dim, warmup_steps_per_tau, warmup_taus)
 
     start = perf_counter()
     hamiltonian = model.peps_hamiltonian()
-    initial_state = PEPS.rand(model.rows, model.cols, bond_dim=int(bond_dim), seed=seed)
-    if update == "simple":
+    state = PEPS.rand(model.rows, model.cols, bond_dim=int(bond_dim), seed=seed)
+    if update in ("simple", "simple-full"):
         state = _evolve_peps_simple(
-            initial_state, hamiltonian, bond_dim=bond_dim, steps_per_tau=steps_per_tau,
-            taus=taus,
+            state, hamiltonian, bond_dim=bond_dim,
+            steps_per_tau=warmup_steps_per_tau if update == "simple-full" else steps_per_tau,
+            taus=warmup_taus if update == "simple-full" else taus,
         )
-    else:
+    if update != "simple":
         from .peps_full import evolve_peps_full
 
         state = evolve_peps_full(
-            initial_state, hamiltonian, bond_dim=bond_dim,
+            state, hamiltonian, bond_dim=bond_dim,
             environment_bond_dim=full_update_environment_bond_dim,
             steps_per_tau=steps_per_tau, taus=taus, fit_steps=full_update_fit_steps,
         )
@@ -101,7 +115,7 @@ def solve_peps(
     if not isfinite(energy):
         raise FloatingPointError("PEPS returned a non-finite energy.")
     return GroundStateResult(
-        method="peps" if update == "simple" else "peps-full",
+        method="peps" if update == "simple" else f"peps-{update}",
         energy=energy,
         n_sites=model.n_sites,
         elapsed_seconds=perf_counter() - start,
