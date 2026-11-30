@@ -4,7 +4,7 @@ A Python package for benchmarking tensor-network methods on 2D quantum spin mode
 
 ## Heisenberg scaling
 
-These CPU benchmarks use open lattices with J₁ = 1, J₂ = 0.5, and seed 0. The table gives the largest lattice that returned an energy for each method and the settings used for that run.
+These CPU benchmarks use open lattices with J₁ = 1 and J₂ = 0.5. Seed 0 is the default, and the 4×6 Simple → Full energy uses a screened seed. The plots extend through 256 spins. The table gives the largest lattice that returned an energy for each method and the settings used for that run.
 
 ![Estimated CPU update time versus lattice size](research/scaling/scaling-runtime.png)
 
@@ -21,7 +21,7 @@ These CPU benchmarks use open lattices with J₁ = 1, J₂ = 0.5, and seed 0. Th
 | YASTN PEPS Neighborhood Update | `O(D⁸)` per nearest-neighbor environment contraction, plus the local fit | 6×6 | D = 2, χ = 16, 16 sweeps total, each with forward and reverse half-step passes |
 | NetKet sampled RBM | `O(SP)` per stochastic-reconfiguration metric matvec, plus sampling and local-energy evaluations | 10×10 | Marshall initialization, 100 hidden nodes, 512 samples per update, 40 updates in the size sweep and 200 in the continuation |
 
-D = 2 Simple Update, cold-start Full Update, and YASTN each use four sweeps at each of τ = 0.3, 0.1, 0.03, and 0.01. D = 4 Simple Update uses 32 sweeps per time step. The dashed Simple → Full curves use 64 SU sweeps, followed by two FU sweeps for timing and one to six FU sweeps for energy. Runtime estimates use the median duration of each phase's steps multiplied by its completed step count. [Sweep counts by lattice](research/scaling/README.md#warm-start-sweep-counts) · [Benchmark data and setup](research/scaling/README.md)
+D = 2 Simple Update, cold-start Full Update, and YASTN use a 16-sweep budget. D = 4 Simple Update uses 128 sweeps. The dashed Simple → Full curves use 64 SU sweeps, followed by two FU sweeps for timing and up to 36 for energy. Runtime estimates multiply median step duration by the step count for each phase. YASTN estimates 16 sweeps from four measured sweeps on a single logical CPU. [Sweep counts by lattice](research/scaling/README.md#warm-start-sweep-counts) · [Benchmark data and setup](research/scaling/README.md)
 
 `N` is the spin count, `M`, `W`, and `D` are the MPS, MPO, and PEPS bond dimensions, and `χ` is the boundary contraction cap. `S` is the sample count and `P` is the number of RBM parameters. The DMRG bound assumes fixed Krylov work per update. [Lanczos](https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.linalg.eigsh.html#notes) · [DMRG](https://arxiv.org/html/2204.05693#S2.SS3) · [Simple and Neighborhood Updates](https://arxiv.org/html/2107.06635#S6) · [Full Update](https://quimb.readthedocs.io/en/latest/autoapi/quimb/tensor/tn2d/tebd/index.html#quimb.tensor.tn2d.tebd.FullUpdate) · [NetKet SR](https://netket.readthedocs.io/en/stable/user-guides/sr.html)
 
@@ -29,7 +29,7 @@ D = 2 Simple Update, cold-start Full Update, and YASTN each use four sweeps at e
 
 - **Scaling and CUDA.** Quimb Simple Update, Full Update, and YASTN NTU support CUDA. A warm-start CUDA run prepares the state with SU on CPU, then runs FU on the GPU. [Scaling results, plots, and raw data](research/scaling/README.md)
 - **PEPS warm start.** At 3×4 and D = 4, 18 Full Update sweeps reduced the energy error from 0.00524 to 0.00249 per spin for the best tested seed. [Warm-start benchmark](research/scaling/README.md#energy-based-handoff-and-refinement)
-- **NetKet continuation.** On 10×10, continuing the Marshall-initialized RBM from 40 to 200 updates lowered the independently sampled energy from −0.38259 to −0.44610 per spin. [Continuation results](research/scaling/README.md#netket-continuation)
+- **NetKet continuation.** The energy curve uses 200-update results at 6×6, 6×8, 8×8, and 10×10. On 10×10 the independently sampled energy fell from −0.38259 at 40 updates to −0.44610 per spin. [Continuation results](research/scaling/README.md#netket-continuation)
 - **PEPS contraction.** On a fixed 4×4 PEPS, Quimb and YASTN boundary MPS matched exact contraction at boundary bond dimension 16. That state's energy was 0.0801 per site above the ground energy. Belief propagation converged with a contraction error of 0.00933 per site. Expanding the local cluster reduced it to 0.00397.
 - **Toric code.** Exact diagonalization and flattened MPS matched the stabilizer ground energies on both the 2×2 and 2×3 tori. The stabilizer reference gives fourfold ground-state degeneracy.
 

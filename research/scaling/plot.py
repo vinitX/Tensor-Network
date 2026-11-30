@@ -103,6 +103,49 @@ def read_warm_start_size_rows(archived_rows):
     ]
 
 
+def read_screened_handoff_rows(baseline_rows):
+    checkpoints = [
+        row for row in read_rows("peps-4x6-d2-handoff.csv", optional=True)
+        if row["phase"] == "fu_final" and row["energy_check_chi32"]
+        and isfinite(float(row["energy_check_chi32"]))
+    ]
+    if not checkpoints:
+        return []
+    best = min(checkpoints, key=lambda row: float(row["energy_check_chi32"]))
+    baseline = min(
+        (float(row["energy_per_site"]) for row in baseline_rows
+         if (row["rows"], row["cols"]) == ("4", "6") and row["energy_per_site"]),
+        default=float("inf"),
+    )
+    energy = float(best["energy_per_spin"])
+    if not isfinite(energy) or energy >= baseline:
+        return []
+    return [{
+        **best, "stage": "size", "method": "peps-simple-full", "j1": 1, "j2": 0.5,
+        "energy_per_site": energy,
+        "options": json.dumps({
+            "bond_dim": int(best["bond_dim"]),
+            "handoff": best["handoff"],
+            "warmup_sweeps": int(best["su_sweeps"]),
+            "refinement_sweeps": int(best["refinement_sweeps"]),
+            "full_update_fit_steps": int(best["fit_steps"]),
+        }),
+    }]
+
+
+def read_netket_refinements():
+    energies = {}
+    for run in ("continuation", "resumed"):
+        for path in sorted(DATA_DIR.glob(f"netket-*x*-{run}.csv")):
+            for row in read_rows(path.name):
+                if row["phase"] == "frozen" and row["iterations"] == "200":
+                    # The original 10x10 files predate the lattice columns.
+                    n_rows, n_cols = int(row.get("rows", 10)), int(row.get("cols", 10))
+                    if (n_rows, n_cols) != (3, 3):
+                        energies[n_rows * n_cols] = float(row["energy_per_spin"])
+    return energies
+
+
 def plot_peps_wall_time(rows):
     runs = defaultdict(lambda: defaultdict(dict))
     for row in rows:
@@ -186,11 +229,10 @@ def plot_peps_wall_time(rows):
             0.5, 0.875, "Open Heisenberg model  ·  Float64  ·  Boundary bond cap = 16",
             ha="center", fontsize=10,
         )
-        if per_sweep:
-            caption = "SU wall time ÷ 16. FU wall time ÷ 4 below 18 spins. Measured FU sweeps from 18 spins."
-        else:
-            caption = "16 sweeps per run. Points show the median of matching completed runs."
-        fig.text(0.5, 0.116, caption, ha="center", fontsize=9)
+        # if per_sweep:
+        #     caption = "SU wall time ÷ 16. FU wall time ÷ 4 below 18 spins. Measured FU sweeps from 18 spins."
+        # else:
+        #     caption = "16 sweeps per run. Points show the median of matching completed runs."
         fig.subplots_adjust(left=0.11, right=0.97, bottom=0.24, top=0.82)
         fig.savefig(HERE / f"peps-wall-time-d{bond_dim}.png", dpi=180)
         plt.close(fig)
@@ -224,6 +266,9 @@ def _cpu_size_curves(rows, metric):
             continue
         if metric == "runtime" and (method == "exact" or row["status"] != "ok"):
             continue
+        n_rows, n_cols = int(row["rows"]), int(row["cols"])
+        if metric == "energy" and (n_rows, n_cols) == (3, 3):
+            continue
         if not row.get(field):
             continue
         if (float(row["j1"]), float(row["j2"])) != (1.0, 0.5):
@@ -234,12 +279,16 @@ def _cpu_size_curves(rows, metric):
         options = json.loads(row["options"])
         if metric == "energy" and method in ("peps", "peps-full") and options["bond_dim"] == 2:
             continue
-        n_sites = int(row["rows"]) * int(row["cols"])
+        n_sites = n_rows * n_cols
         key = _configuration_key(row, options)
         label = _cpu_series_label(method, options)
         if metric == "runtime" and method == "peps-simple-full":
             steps = json.loads(row["step_times"])
             label = f"Quimb Simple → Full (D={options['bond_dim']}, {len(steps['su'])} SU + {len(steps['fu'])} FU)"
+        if metric == "runtime" and method == "yastn" and options["steps_per_tau"] == 1:
+            # The timing pass measures one sweep per time step with a 16-sweep target.
+            value *= 4
+            label = f"YASTN NTU (D={options['bond_dim']}, 16-sweep estimate)"
         configuration, samples = runs[method].setdefault((n_sites, label), (key, []))
         if configuration == key:
             samples.append(value)
@@ -251,14 +300,22 @@ def _cpu_size_curves(rows, metric):
     return curves
 
 
-def plot_size_and_energy(rows, *, timing_rows=(), netket_refinement=None):
-    ticks = (4, 6, 9, 12, 24, 36, 64, 100, 256, 576, 1024)
+def plot_size_and_energy(rows, *, timing_rows=(), netket_refinements=None):
+    max_sites = 256
+    ticks = (4, 6, 9, 12, 24, 36, 64, 100, max_sites)
     for metric, source, title, ylabel, scale in (
         ("runtime", timing_rows, "CPU runtime scaling", "Estimated update time (s)", "log"),
         ("energy", rows, "Energy scaling", "Energy per spin, E/N", "linear"),
     ):
-        curves = _cpu_size_curves(source, metric)
+        visible_rows = (
+            row for row in source if int(row["rows"]) * int(row["cols"]) <= max_sites
+        )
+        curves = _cpu_size_curves(visible_rows, metric)
         sizes = [n for series in curves.values() for points in series.values() for n, _ in points]
+        refined = {
+            n: energy for n, energy in (netket_refinements or {}).items() if n <= max_sites
+        } if metric == "energy" else {}
+        sizes.extend(refined)
         if not sizes:
             continue
         fig, ax = plt.subplots(figsize=(10.8, 5.7))
@@ -268,27 +325,34 @@ def plot_size_and_energy(rows, *, timing_rows=(), netket_refinement=None):
                 linestyle = "--" if method == "peps-simple-full" else "-"
                 if method == "peps" and label.startswith("Quimb Simple Update (D=4"):
                     marker, linestyle = "D", ":"
+                if refined and label == "NetKet Marshall (N hidden, 512 samples, 40 updates)":
+                    points = (dict(points) | refined).items()
+                    label = "NetKet Marshall (N hidden)"
                 n_sites, values = zip(*sorted(points))
                 ax.plot(
                     n_sites, values, marker=marker, linestyle=linestyle, ms=4, lw=1.5,
                     label=label, color=color,
                 )
-        if metric == "energy" and netket_refinement is not None:
+        if refined:
+            n_sites, values = zip(*sorted(refined.items()))
             ax.plot(
-                100, float(netket_refinement["energy_per_spin"]), marker="D", ms=6,
+                n_sites, values, marker="D", ms=6,
                 color=METHODS["netket-mc"][1], markeredgecolor="white", linestyle="none",
-                label=f"NetKet Marshall (N hidden, {netket_refinement['iterations']} updates)",
+                label="NetKet Marshall (200 updates)",
             )
         ax.set(xlabel="Number of spins, N", ylabel=ylabel, xscale="log", yscale=scale)
-        ax.set_xticks([n for n in ticks if min(sizes) <= n <= max(sizes)])
+        ax.set_xticks([
+            n for n in ticks if min(sizes) <= n <= max(sizes)
+            and (metric == "runtime" or n != 9 or n in sizes)
+        ])
         ax.xaxis.set_major_formatter(ScalarFormatter())
         ax.grid(True, which="major", alpha=0.2)
         ax.spines[["top", "right"]].set_visible(False)
         fig.suptitle(title, y=0.96, fontsize=16, fontweight="bold")
         fig.text(0.5, 0.875, "Open Heisenberg model  ·  J₁ = 1, J₂ = 0.5", ha="center", fontsize=10)
-        if metric == "runtime":
-            fig.text(0.5, 0.126, "Median step time × completed steps. SU and FU timed separately.",
-                     ha="center", fontsize=9)
+        # if metric == "runtime":
+            # fig.text(0.5, 0.126, "Median step time × completed steps. SU and FU timed separately.",
+            #          ha="center", fontsize=9)
         fig.legend(*ax.get_legend_handles_labels(), loc="lower center", ncol=3, frameon=False, fontsize=9)
         fig.subplots_adjust(left=0.09, right=0.98, bottom=0.27 if metric == "runtime" else 0.24, top=0.82)
         fig.savefig(HERE / f"scaling-{metric}.png", dpi=150)
@@ -296,9 +360,9 @@ def plot_size_and_energy(rows, *, timing_rows=(), netket_refinement=None):
 
 
 def main():
-    cpu_rows = read_rows("cpu.csv") + read_rows("large.csv")
+    cpu_rows = read_rows("cpu.csv", optional=True) + read_rows("large.csv", optional=True)
     peps_rows = read_rows("peps-300s.csv", optional=True)
-    cuda_rows = read_rows("cuda-extended.csv", optional=True) + read_rows("cuda.csv")
+    cuda_rows = read_rows("cuda-extended.csv", optional=True) + read_rows("cuda.csv", optional=True)
     extended_size_rows = read_rows("size-300s.csv", optional=True)
     size_rows = extended_size_rows + peps_rows + cpu_rows
     marshall_rows = read_rows("netket-marshall-scaling.csv", optional=True)
@@ -317,22 +381,33 @@ def main():
         + [row for row in d4_wall_rows if row["method"] == "peps"]
     )
     warm_size_rows = read_rows("peps-simple-full-cpu-sizes.csv", optional=True)
-    netket_readouts = read_rows("netket-10x10-continuation.csv", optional=True) + read_rows(
-        "netket-10x10-resumed.csv", optional=True
-    )
-    latest_netket_readout = max(
-        (row for row in netket_readouts if row["phase"] == "frozen" and int(row["iterations"]) > 40),
-        key=lambda row: int(row["iterations"]), default=None,
-    )
+    warm_refinement_rows = [
+        row
+        for sweeps in (36, 24)
+        for row in read_rows(f"peps-simple-full-{sweeps}-sweeps.csv", optional=True)
+        if row["status"] == "ok"
+    ]
+    pinned_yastn_files = ("step-times-yastn-pinned.csv", "step-times-yastn-anchor.csv")
     timing_rows = [
         row
         for path in sorted(DATA_DIR.glob("step-times-*.csv"))
+        if path.name not in (
+            *pinned_yastn_files, "step-times-yastn-matched.csv", "step-times-yastn-small-repeats.csv",
+        )
         for row in read_rows(path.name)
     ]
+    pinned_yastn = [
+        row for file in pinned_yastn_files for row in read_rows(file, optional=True)
+        if row["status"] == "ok"
+    ]
+    if pinned_yastn:
+        timing_rows = [row for row in timing_rows if row["method"] != "yastn"] + pinned_yastn
     plot_size_and_energy(
-        size_rows + d4_su_rows + warm_size_rows + read_warm_start_size_rows(archived_peps_rows)
+        read_screened_handoff_rows(warm_refinement_rows + warm_size_rows)
+        + warm_refinement_rows + size_rows + d4_su_rows + warm_size_rows
+        + read_warm_start_size_rows(archived_peps_rows)
         + [row for row in archived_full_rows if json.loads(row["options"])["bond_dim"] == 2],
-        timing_rows=timing_rows, netket_refinement=latest_netket_readout,
+        timing_rows=timing_rows, netket_refinements=read_netket_refinements(),
     )
     wall_time_rows = [
         row

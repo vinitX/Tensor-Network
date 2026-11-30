@@ -143,6 +143,33 @@ def solve_yastn(
     if torch is not None:
         torch.cuda.synchronize()
     start = perf_counter()
+    synchronize = torch.cuda.synchronize if torch is not None else None
+    schedule = ((tau, steps_per_tau) for tau in taus)
+    for _, state in _yastn_sweeps(
+        model, schedule, spin, fpeps, bond_dim=bond_dim, seed=seed,
+        step_observer=step_observer, synchronize=synchronize,
+    ):
+        pass
+
+    energy = _yastn_energy(model, state, boundary_bond_dim, spin, fpeps)
+    if torch is not None:
+        torch.cuda.synchronize()
+    if not isfinite(energy):
+        raise FloatingPointError("YASTN returned a non-finite energy")
+    return GroundStateResult(
+        method="yastn" if device == "cpu" else "yastn-cuda",
+        energy=energy,
+        n_sites=model.n_sites,
+        elapsed_seconds=perf_counter() - start,
+        state=state,
+        site_order=model.sites,
+    )
+
+
+def _yastn_sweeps(
+    model, schedule, spin, fpeps, *, bond_dim, seed, step_observer=None, synchronize=None,
+):
+    """Yield the current PEPS at initialization and after each native sweep."""
     geometry = fpeps.SquareLattice(dims=(model.rows, model.cols), boundary="obc")
     up, down = spin.vec_z(1), spin.vec_z(-1)
     angles = np.random.default_rng(seed).normal(scale=0.25, size=model.n_sites)
@@ -154,9 +181,9 @@ def solve_yastn(
     environment = fpeps.EnvNTU(state, which="NN")
     truncation = {"D_total": bond_dim, "tol": 1e-12}
     spin_ops = (spin.I(), spin.sz(), spin.sp(), spin.sm())
-    synchronize = torch.cuda.synchronize if torch is not None else None
     evolution_step = time_step(fpeps.evolution_step_, "ntu", step_observer, synchronize)
-    for tau in taus:
+    yield 0.0, state
+    for tau, steps_per_tau in schedule:
         local_gates = {
             coupling: fpeps.gates.gate_nn_Heisenberg(coupling, tau / 2, *spin_ops).G
             for coupling in {coupling for _, _, coupling in model.bonds}
@@ -175,22 +202,13 @@ def solve_yastn(
                 pinv_cutoffs=(1e-12, 1e-9),
                 max_iter=4,
             )
+            yield tau, state
 
+
+def _yastn_energy(model, state, boundary_bond_dim, spin, fpeps):
     pairs = [(a, b) for a, b, _ in model.bonds]
     correlations = _yastn_pair_correlations(state, pairs, boundary_bond_dim, spin, fpeps)
-    energy = sum(coupling * correlations[a, b] for a, b, coupling in model.bonds)
-    if torch is not None:
-        torch.cuda.synchronize()
-    if not isfinite(energy):
-        raise FloatingPointError("YASTN returned a non-finite energy")
-    return GroundStateResult(
-        method="yastn" if device == "cpu" else "yastn-cuda",
-        energy=energy,
-        n_sites=model.n_sites,
-        elapsed_seconds=perf_counter() - start,
-        state=state,
-        site_order=model.sites,
-    )
+    return sum(coupling * correlations[a, b] for a, b, coupling in model.bonds)
 
 
 def yastn_spin_correlations(state, site_order: tuple[Site, ...], boundary_bond_dim: int) -> np.ndarray:

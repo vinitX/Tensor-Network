@@ -26,31 +26,48 @@ These are the largest lattices that returned energies on the measured ladders. M
 
 ![Energy per spin versus lattice size](scaling-energy.png)
 
-The runtime plot estimates update time as the median measured step time multiplied by the number of completed steps. For SU → FU, it computes that product for each phase and adds the two estimates. The estimate covers sweeps or optimizer updates and excludes setup and final measurements. DMRG uses the sweeps it completed under the six-sweep cap. Each point uses completed CPU runs with step timings. [Raw step timings](data/)
+Both scaling plots extend through 256 spins.
 
-D = 2 Simple Update, cold-start Full Update, and YASTN ran 16 sweeps, four at each of τ = 0.3, 0.1, 0.03, and 0.01. D = 4 Simple Update uses 128 sweeps, 32 at each time step. Each cold FU gate allowed up to four local fit iterations. NetKet ran 40 optimizer updates from Marshall initialization, with a separate 200-update point in the energy plot. Sparse ED provides the small-lattice energy reference. The energy plot shows D = 4 standalone SU and the D = 2 SU → FU refinement. [Five-minute size sweep](data/size-300s.csv) · [Five-minute PEPS sweep](data/peps-300s.csv) · [D = 4 Simple Update sweep](data/peps-su-cpu-d4-128-sweeps.csv) · [Marshall scaling sweep](data/netket-marshall-scaling.csv)
+The runtime plot estimates update time as the median measured step time multiplied by the step count. For SU → FU, it computes that product for each phase and adds the two estimates. The estimate covers sweeps or optimizer updates and excludes setup and final measurements. DMRG uses the sweeps it completed under the six-sweep cap. Matching completed runs contribute their median estimate. The timed cold Full Update series reaches 4×6. The 6×6 retry completed six of its 16 sweeps within five minutes. [Raw step timings](data/) · [Cold Full Update timing retry](data/step-times-full-large-retry.csv)
+
+The YASTN runtime curve uses a pass pinned to logical CPU 0. It measures one sweep at each of τ = 0.3, 0.1, 0.03, and 0.01, then multiplies the median by 16. The estimates increase across all eight lattice sizes. The 3×4 reference gave 20.75 s and 19.30 s, with a plotted median of 20.02 s. An earlier unpinned pass shifted from 10.51 s and 9.86 s to 3.38 s and 2.82 s per sweep within the 4×5 run, while Windows still reported battery power. On the four smallest lattices, the unpinned four-sweep estimates agreed within 11% with the medians from two full 16-sweep repeats in the same slower timing regime. [Pinned pass](data/step-times-yastn-pinned.csv) · [Reference repeat](data/step-times-yastn-anchor.csv) · [Unpinned pass](data/step-times-yastn-matched.csv) · [Full-sweep repeats](data/step-times-yastn-small-repeats.csv)
+
+The archived D = 2 SU runs show variation at large sizes. The two 24×24 estimates were 69.12 s and 172.94 s, with a median of 121.03 s. The completed 32×32 run gave 69.70 s. [Initial SU timings](data/step-times-simple-large.csv) · [Repeats at 16×16 and 24×24](data/step-times-simple-large-awake.csv) · [32×32 retry](data/step-times-simple-large-retry.csv)
+
+D = 2 Simple Update, cold-start Full Update, and YASTN ran 16 sweeps, four at each of τ = 0.3, 0.1, 0.03, and 0.01. D = 4 Simple Update uses 128 sweeps, 32 at each time step. Each cold FU gate allowed up to four local fit iterations. NetKet timing uses 40 optimizer updates from Marshall initialization. The energy curve uses 200 updates for its diamond markers. Sparse ED provides the small-lattice energy reference. The energy plot shows D = 4 standalone SU and D = 2 SU → FU refinement. [Five-minute size sweep](data/size-300s.csv) · [Five-minute PEPS sweep](data/peps-300s.csv) · [D = 4 Simple Update sweep](data/peps-su-cpu-d4-128-sweeps.csv) · [Marshall scaling sweep](data/netket-marshall-scaling.csv)
 
 The D = 4 Simple Update curve uses 4×6 at 24 spins and width-three strips at 36 and 48 spins. The 16-sweep 6×6 trial hit the five-minute deadline during the solve. At 128 sweeps, solver time was 75.16 s on 4×6 and 16.84 s on 3×16. [D = 4 extension](data/peps-su-cpu-d4-128-sweeps-extension.csv) · [16-sweep size sweep](data/peps-su-cpu-d4-sizes.csv)
 
 ### Warm-start sweep counts
 
-The dashed Simple → Full curves use D = 2 and 64 SU sweeps on all 13 lattices, with 16 SU sweeps at each time step. The timing pass used one FU sweep at each of τ = 0.1 and 0.03, grouped environment refresh, and one local fit iteration per gate. Energy points at 8×8 and 10×10 use measured checkpoints from trials that reached the deadline during further refinement. [Energy sweep](data/peps-simple-full-cpu-sizes.csv) · [Warm-start data](data/peps-warm-start.csv) · [Larger-lattice data](data/peps-warm-scaling.csv) · [Step timing pass](data/step-times-simple-full.csv)
+The Simple → Full benchmarks use D = 2 and 64 SU sweeps on all 13 lattices, with 16 SU sweeps at each time step. The energy plot omits 3×3. The timing pass used one FU sweep at each of τ = 0.1 and 0.03, grouped environment refresh, and one local fit iteration per gate. The extended energy runs use τ = 0.1, 0.03, and 0.01, grouped environment refresh, and two fit iterations per gate. Energy points at 8×8 and 10×10 use measured checkpoints from trials that reached the deadline during further refinement. [Energy sweep](data/peps-simple-full-cpu-sizes.csv) · [Warm-start data](data/peps-warm-start.csv) · [Larger-lattice data](data/peps-warm-scaling.csv) · [Step timing pass](data/step-times-simple-full.csv)
 
 | Lattice | SU sweeps | FU sweeps in energy plot | FU sweeps in runtime plot |
 | --- | ---: | ---: | ---: |
 | 2×2 | 64 | 2 | 2 |
 | 3×2 | 64 | 2 | 2 |
-| 3×3 | 64 | 2 | 2 |
+| 3×3 | 64 | — | 2 |
 | 3×4 | 64 | 6 | 2 |
 | 4×4 | 64 | 2 | 2 |
 | 4×5 | 64 | 2 | 2 |
-| 4×6 | 64 | 2 | 2 |
-| 5×6 | 64 | 2 | 2 |
-| 6×6 | 64 | 3 | 2 |
-| 6×8 | 64 | 2 | 2 |
+| 4×6 | 64 | 16 | 2 |
+| 5×6 | 64 | 36 | 2 |
+| 6×6 | 64 | 36 | 2 |
+| 6×8 | 64 | 24 | 2 |
 | 8×8 | 64 | 1 | 2 |
 | 8×10 | 64 | 2 | 2 |
 | 10×10 | 64 | 2 | 2 |
+
+The fixed-schedule extensions lowered the boundary-MPS energy estimate at all four sizes, using measurement cap 16 throughout. The initial timing on the smaller lattices projected over ten minutes for 36 sweeps on 6×8, so that lattice used 24. [36-sweep runs](data/peps-simple-full-36-sweeps.csv) · [24-sweep run](data/peps-simple-full-24-sweeps.csv)
+
+| Lattice | Previous E/N | Extended FU E/N | Extended run wall time |
+| --- | ---: | ---: | ---: |
+| 4×6 | −0.414357 | −0.421070 | 272.91 s |
+| 5×6 | −0.436806 | −0.445253 | 382.93 s |
+| 6×6 | −0.423403 | −0.439947 | 516.20 s |
+| 6×8 | −0.436154 | −0.440690 | 116.59 s |
+
+On 4×6, a screen of six seeds after the same 64 SU sweeps identified seed 4 at −0.443103 per spin. The energy-monitored Full Update schedule took eight sweeps at τ = 0.1, four at 0.03, and four at 0.01. It reached −0.444166 per spin, with a shift below 2 × 10⁻¹¹ between measurement caps 16 and 32. The energy plot uses this checkpoint. Both seed-0 controls, with 24 and 64 SU sweeps, showed large energy excursions during the τ = 0.1 stage and reached their FU time budgets. On the same lattice, D = 2 YASTN NTU gave −0.439931 and Quimb DMRG at M = 16 gave −0.456513. [Seed screen](data/peps-4x6-d2-seed-screen.csv) · [Handoff trials](data/peps-4x6-d2-handoff.csv) · [YASTN reference](data/peps-300s.csv) · [DMRG reference](data/large.csv)
 
 ## Accuracy and solver budgets
 
@@ -183,17 +200,21 @@ spin-benchmark --rows 4 --cols 4 --j2 0.5 --methods exact netket --netket-initia
 
 ### NetKet continuation
 
-The archived 10×10 run saved the energy and its standard error. Replaying its 40 updates with seed 0 reproduced the archived estimate of −0.3815786994 per spin exactly. The continuation used kernel stochastic reconfiguration with the same RBM, 512 samples per update, learning rate 0.05, and diagonal shift 0.01. Updates 121–200 started from the saved 120-update variational and sampler state. [Continuation data](data/netket-10x10-continuation.csv) · [Resumed run](data/netket-10x10-resumed.csv) · [NetKet serialization guide](https://netket.readthedocs.io/en/latest/user-guides/varstate.html)
+Replaying the 40 updates with seed 0 reproduced the archived estimates on 6×6, 6×8, 8×8, and 10×10. The continuations used kernel stochastic reconfiguration with the same Marshall-initialized RBM, 512 samples per update, learning rate 0.05, and diagonal shift 0.01. On 10×10, updates 121–200 started from the saved 120-update variational and sampler state. [6×6 data](data/netket-6x6-continuation.csv) · [6×8 data](data/netket-6x8-continuation.csv) · [8×8 data](data/netket-8x8-continuation.csv) · [10×10 data](data/netket-10x10-continuation.csv) · [10×10 resumed run](data/netket-10x10-resumed.csv)
 
-| Updates | Frozen-state E/N | Standard error per spin |
-| ---: | ---: | ---: |
-| 40 | −0.382586 | 0.000798 |
-| 120 | −0.433427 | 0.000572 |
-| 200 | −0.446096 | 0.000459 |
+| Lattice | E/N at 40 updates | E/N at 200 updates |
+| --- | ---: | ---: |
+| 6×6 | −0.454501 ± 0.000747 | −0.461668 ± 0.000632 |
+| 6×8 | −0.448360 ± 0.000645 | −0.461149 ± 0.000646 |
+| 8×8 | −0.431410 ± 0.000730 | −0.455847 ± 0.000510 |
+| 10×10 | −0.382586 ± 0.000798 | −0.446096 ± 0.000459 |
 
-Each frozen-state check used 4,096 samples from separate chains, with 64 discarded samples per chain. The 200-update point appears separately in the energy figure. The [final checkpoint](data/netket-10x10-resumed-200.mpack) can be loaded to continue training.
+Each frozen-state check used 4,096 samples from separate chains, with 64 discarded samples per chain. The energy figure uses these 200-update estimates at 6×6, 6×8, 8×8, and 10×10. The final variational and sampler states are available as local checkpoints. [6×6 checkpoint](data/netket-6x6-continuation-200.mpack) · [6×8 checkpoint](data/netket-6x8-continuation-200.mpack) · [8×8 checkpoint](data/netket-8x8-continuation-200.mpack) · [10×10 checkpoint](data/netket-10x10-resumed-200.mpack)
 
 ```sh
+python research/scaling/netket_continue.py --size 6 --iterations 200 --output research/scaling/data/netket-6x6-continuation.csv
+python research/scaling/netket_continue.py --size 6 --cols 8 --iterations 200 --output research/scaling/data/netket-6x8-continuation.csv
+python research/scaling/netket_continue.py --size 8 --iterations 200 --output research/scaling/data/netket-8x8-continuation.csv
 python research/scaling/netket_continue.py --iterations 120 --output research/scaling/data/netket-10x10-continuation.csv
 python research/scaling/netket_continue.py --resume research/scaling/data/netket-10x10-continuation-120.mpack --completed-iterations 120 --iterations 200 --output research/scaling/data/netket-10x10-resumed.csv
 ```
@@ -249,7 +270,7 @@ On 3×4, the 16-sweep and four-sweep solver times were 156.16 s and 37.33 s on C
 | 3×8 | 1 | 93.61 s | 98.51 s |
 | 3×10 | 1 | 161.58 s | 172.34 s |
 
-CPU wall time was lower in every completed pair. At 3×6, the one-sweep solver took 45.08 s on CPU and 43.02 s on the RTX. The process overhead put the CPU ahead on wall time. The one-sweep CPU and RTX energies agreed within machine precision on the three larger strips. [3×8 four-sweep attempt](data/peps-full-d4-four-sweeps-long.csv) · [4×4 attempt](data/peps-full-d4-four-sweeps-wide.csv) · [One-sweep probes](data/peps-full-d4-one-sweep.csv)
+CPU wall time was lower in every completed pair. On the width-three one-sweep strips, RTX wall time was 2.5%, 5.2%, and 6.7% higher at 18, 24, and 30 spins. At 3×6, the solver took 45.08 s on CPU and 43.02 s on the RTX. Startup and other process overhead put the CPU ahead on wall time. The one-sweep CPU and RTX energies agreed within machine precision on all three strips. [3×8 four-sweep attempt](data/peps-full-d4-four-sweeps-long.csv) · [4×4 attempt](data/peps-full-d4-four-sweeps-wide.csv) · [One-sweep probes](data/peps-full-d4-one-sweep.csv)
 
 The small 3×2 four-sweep runs differed by 0.15819 in energy per spin. A CPU diagnostic found that 180 of its 360 local fits had numerical rank 32 in a 64-dimensional system. This is consistent with the full-rank assumption of PyTorch's CUDA least-squares driver. On 3×4 and 3×6, the four-sweep CPU and RTX energies agreed within 4 × 10⁻¹² per spin. [PyTorch 2.8 least squares](https://docs.pytorch.org/docs/2.8/generated/torch.linalg.lstsq.html)
 
