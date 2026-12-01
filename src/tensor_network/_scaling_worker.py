@@ -1,6 +1,7 @@
 """Run one scaling case in a fresh process and emit its phase results."""
 
 import json
+from dataclasses import asdict
 from math import isfinite
 import sys
 from time import perf_counter
@@ -112,6 +113,10 @@ def main():
         if not isfinite(result.energy_per_site):
             raise FloatingPointError("solver returned a non-finite energy")
         metrics = _state_metrics(method, result.state)
+        if result.retained_sweeps is not None:
+            metrics["retained_sweeps"] = json.dumps(result.retained_sweeps)
+        if result.energy_checkpoints:
+            metrics["energy_checkpoints"] = json.dumps([asdict(point) for point in result.energy_checkpoints])
         if cuda is not None:
             metrics["peak_device_memory_mib"] = cuda.max_memory_allocated() / 2**20
         _emit(

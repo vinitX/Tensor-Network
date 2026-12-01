@@ -16,6 +16,8 @@ def _make_full_update(
     environment_bond_dim: int = 16,
     environment_refresh: Literal["term", "group"] = "term",
     fit_steps: int = 4,
+    step_observer: StepObserver | None = None,
+    synchronize=None,
 ) -> FullUpdate:
     for name, value in (("environment_bond_dim", environment_bond_dim), ("fit_steps", fit_steps)):
         if isinstance(value, bool) or not isinstance(value, Integral) or value < 1:
@@ -23,7 +25,7 @@ def _make_full_update(
     if environment_refresh not in ("term", "group"):
         raise ValueError("environment_refresh must be 'term' or 'group'.")
 
-    return FullUpdate(
+    solver = FullUpdate(
         state,
         hamiltonian,
         D=int(bond_dim),
@@ -43,6 +45,9 @@ def _make_full_update(
         compute_energy_final=False,
         progbar=False,
     )
+    if step_observer is not None:
+        solver.sweep = time_step(solver.sweep, "fu", step_observer, synchronize)
+    return solver
 
 
 def evolve_peps_full(
@@ -62,9 +67,8 @@ def evolve_peps_full(
     solver = _make_full_update(
         state, hamiltonian, bond_dim=bond_dim, environment_bond_dim=environment_bond_dim,
         environment_refresh=environment_refresh, fit_steps=fit_steps,
+        step_observer=step_observer, synchronize=synchronize,
     )
-    if step_observer is not None:
-        solver.sweep = time_step(solver.sweep, "fu", step_observer, synchronize)
     for tau in taus:
         solver.evolve(int(steps_per_tau), tau=tau)
     return solver.state

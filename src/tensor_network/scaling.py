@@ -34,6 +34,23 @@ SOLVER_OPTIONS = {
     "peps-simple-full-cuda": {**PEPS_OPTIONS, "warmup_steps_per_tau": 16},
     "yastn-cuda": PEPS_OPTIONS,
 }
+TUNED_PEPS_OPTIONS = {
+    "peps-simple-full": {
+        "taus": (0.1,), "steps_per_tau": 48,
+        "warmup_energy_tolerance": 0.002, "full_update_max_energy_increase": 0.0002,
+        "full_update_fit_steps": 2, "full_update_environment_refresh": "group",
+    },
+    "yastn": {"taus": (0.15,), "steps_per_tau": 8},
+}
+ADAPTIVE_PEPS_OPTIONS = {
+    "peps-simple-full": {
+        **TUNED_PEPS_OPTIONS["peps-simple-full"],
+        "warmup_taus": (0.1, 0.05, 0.025),
+        "warmup_energy_tolerance": 0.004, "warmup_min_sweeps": 10,
+    },
+    "yastn": {"taus": (0.15, 0.075, 0.0375), "steps_per_tau": 20, "energy_tolerance": 0.0015},
+}
+PEPS_SCHEDULES = {"tuned": TUNED_PEPS_OPTIONS, "adaptive": ADAPTIVE_PEPS_OPTIONS}
 TUNING = {
     "mps": ((4, 4), "bond_dims", (4, 8, 16, 32, 64, 128, 256)),
     "tenpy": ((4, 4), "bond_dim", (4, 8, 16, 32, 64, 128, 256)),
@@ -52,7 +69,7 @@ FIELDS = (
     "stage", "method", "rows", "cols", "n_sites", "j1", "j2", "seed", "repeat", "options",
     "threads", "timeout_seconds", "memory_mib", "device_memory_mib", "status", "detail",
     "wall_seconds", "solver_seconds", "solve_wall_seconds", "order_seconds", "peak_rss_mib",
-    "step_times", "update_seconds_estimate",
+    "step_times", "update_seconds_estimate", "retained_sweeps", "energy_checkpoints",
     "peak_device_memory_mib", "failed_phase",
     "actual_bond_dim", "parameters", "converged", "energy_per_site", "energy_se_per_site", "neel_m2",
     "ed_energy_per_site", "energy_error_per_site", "ed_neel_m2", "neel_m2_error", "order_status",
@@ -77,6 +94,14 @@ def _positive_int(value: str) -> int:
     return number
 
 
+def _tuned_peps_sweeps(method: str, n_sites: int) -> int:
+    if method == "yastn" and n_sites <= 16:
+        return 48
+    if method == "peps-simple-full" and n_sites == 6:
+        return 120
+    return TUNED_PEPS_OPTIONS[method]["steps_per_tau"]
+
+
 def _cases(args):
     methods = tuple(dict.fromkeys(args.methods))
     sizes = tuple(sorted(dict.fromkeys(args.sizes), key=lambda shape: shape[0] * shape[1]))
@@ -95,7 +120,11 @@ def _cases(args):
     for method in methods:
         if method == "exact":
             continue
+        base_method = method.removesuffix("-cuda")
+        schedule = PEPS_SCHEDULES.get(args.peps_schedule, {}).get(base_method)
         options = SOLVER_OPTIONS[method].copy()
+        if schedule is not None:
+            options.update(schedule)
         for key in ("steps_per_tau", "warmup_steps_per_tau", "max_sweeps", "iterations"):
             override = getattr(args, key)
             if key in options and override is not None:
@@ -104,12 +133,27 @@ def _cases(args):
             options["precision"] = args.cuda_precision
         if args.peps_bond_dim is not None and "boundary_bond_dim" in options:
             options["bond_dim"] = args.peps_bond_dim
-        if method.removesuffix("-cuda") in ("peps-full", "peps-simple-full"):
+        if base_method in ("peps-full", "peps-simple-full"):
             for key, value in (
                 ("taus", args.peps_full_taus),
                 ("full_update_fit_steps", args.peps_full_fit_steps),
                 ("full_update_environment_bond_dim", args.peps_full_environment_bond_dim),
                 ("full_update_environment_refresh", args.peps_full_environment_refresh),
+            ):
+                if value is not None:
+                    options[key] = value
+        if base_method == "yastn":
+            if args.peps_ntu_taus is not None:
+                options["taus"] = args.peps_ntu_taus
+            if args.peps_ntu_regularized_fit:
+                options["regularized_fit"] = True
+            if args.peps_ntu_energy_tolerance is not None:
+                options["energy_tolerance"] = args.peps_ntu_energy_tolerance
+        if base_method == "peps-simple-full":
+            for key, value in (
+                ("warmup_taus", args.peps_warmup_taus),
+                ("warmup_energy_tolerance", args.peps_warmup_energy_tolerance),
+                ("warmup_min_sweeps", args.peps_warmup_min_sweeps),
             ):
                 if value is not None:
                     options[key] = value
@@ -124,7 +168,12 @@ def _cases(args):
                     options[key] = value
         if args.stage != "tune":
             for rows, cols in sizes:
-                yield "size", method, rows, cols, options
+                size_options = options
+                if schedule is not None and options["bond_dim"] == 2 and args.steps_per_tau is None and (
+                    args.peps_schedule == "tuned" or base_method == "peps-simple-full"
+                ):
+                    size_options = {**options, "steps_per_tau": _tuned_peps_sweeps(base_method, rows * cols)}
+                yield "size", method, rows, cols, size_options
         if args.stage != "size":
             rows, cols = tune_sizes[method]
             _, key, defaults = TUNING[method]
@@ -251,12 +300,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tune-values", nargs="+", type=_positive_int, help="override values for one tunable method")
     parser.add_argument("--mps-max-sweeps", type=_positive_int, dest="max_sweeps")
     parser.add_argument("--peps-bond-dim", type=_positive_int, help="PEPS bond cap for the size sweep")
+    parser.add_argument(
+        "--peps-schedule", choices=tuple(PEPS_SCHEDULES),
+        help="use the measured tuned schedule or try energy-adaptive SU and NTU time steps",
+    )
     parser.add_argument("--peps-steps-per-tau", type=_positive_int, dest="steps_per_tau")
     parser.add_argument(
         "--peps-warmup-steps-per-tau", type=_positive_int, dest="warmup_steps_per_tau",
         help="Simple Update sweeps per time step for peps-simple-full",
     )
+    parser.add_argument("--peps-warmup-taus", type=float, nargs="+", help="Simple Update warm-up time steps")
+    parser.add_argument("--peps-warmup-energy-tolerance", type=float, help="SU plateau tolerance per spin")
+    parser.add_argument("--peps-warmup-min-sweeps", type=_positive_int, help="minimum SU sweeps before FU handoff")
     parser.add_argument("--peps-full-taus", type=float, nargs="+", help="Full Update imaginary time steps")
+    parser.add_argument("--peps-ntu-taus", type=float, nargs="+", help="YASTN NTU imaginary time steps")
+    parser.add_argument("--peps-ntu-energy-tolerance", type=float, help="NTU plateau tolerance per spin per sweep")
+    parser.add_argument(
+        "--peps-ntu-regularized-fit", action="store_true",
+        help="use YASTN metric regularization and a larger local fit budget",
+    )
     parser.add_argument("--peps-full-fit-steps", type=_positive_int, help="Full Update fit iterations per gate")
     parser.add_argument("--peps-full-environment-bond-dim", type=_positive_int)
     parser.add_argument("--peps-full-environment-refresh", choices=("term", "group"))

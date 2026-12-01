@@ -70,6 +70,31 @@ def _configuration_key(row, options):
     )
 
 
+def read_tuned_size_rows(pattern="tuned-*.csv", *, bond_dim=2):
+    cases = defaultdict(lambda: defaultdict(list))
+    for path in sorted(DATA_DIR.glob(pattern)):
+        for row in read_rows(path.name):
+            if row["stage"] != "size" or row["status"] != "ok" or not row.get("energy_per_site"):
+                continue
+            if row["method"] not in ("peps-simple-full", "yastn"):
+                continue
+            if (float(row["j1"]), float(row["j2"])) != (1.0, 0.5):
+                continue
+            options = json.loads(row["options"])
+            if options["bond_dim"] != bond_dim or not isfinite(float(row["energy_per_site"])):
+                continue
+            key = _configuration_key(row, options)
+            cases[row["method"], key[:2]][key].append(row)
+
+    # Use the same configuration for energy and runtime. Matching repeats give medians.
+    return [
+        row for configs in cases.values()
+        for row in min(
+            configs.values(), key=lambda runs: median(float(run["energy_per_site"]) for run in runs)
+        )
+    ]
+
+
 def read_warm_start_size_rows(archived_rows):
     small_cases = [
         {**row, "stage": "size"}
@@ -253,7 +278,7 @@ def _cpu_series_label(method, options):
         hidden = "N" if alpha == 1 else f"{alpha}N"
         if options.get("initialization") == "marshall":
             name = "NetKet Marshall"
-        return f"{name} ({hidden} hidden, {options['n_samples']} samples, {options['iterations']} updates)"
+        return f"{name} ({hidden} hidden, {options['n_samples']} samples/update)"
     return f"{name} (D={options['bond_dim']})"
 
 
@@ -282,7 +307,7 @@ def _cpu_size_curves(rows, metric):
         n_sites = n_rows * n_cols
         key = _configuration_key(row, options)
         label = _cpu_series_label(method, options)
-        if metric == "runtime" and method == "peps-simple-full":
+        if metric == "runtime" and method == "peps-simple-full" and not row.get("retained_sweeps"):
             steps = json.loads(row["step_times"])
             label = f"Quimb Simple → Full (D={options['bond_dim']}, {len(steps['su'])} SU + {len(steps['fu'])} FU)"
         if metric == "runtime" and method == "yastn" and options["steps_per_tau"] == 1:
@@ -311,11 +336,13 @@ def plot_size_and_energy(rows, *, timing_rows=(), netket_refinements=None):
             row for row in source if int(row["rows"]) * int(row["cols"]) <= max_sites
         )
         curves = _cpu_size_curves(visible_rows, metric)
+        if metric == "energy":
+            refined = {n: energy for n, energy in (netket_refinements or {}).items() if n <= max_sites}
+            if refined:
+                netket = curves["netket-mc"]
+                label = "NetKet Marshall (N hidden, 512 samples/update)"
+                netket[label] = list((dict(netket[label]) | refined).items())
         sizes = [n for series in curves.values() for points in series.values() for n, _ in points]
-        refined = {
-            n: energy for n, energy in (netket_refinements or {}).items() if n <= max_sites
-        } if metric == "energy" else {}
-        sizes.extend(refined)
         if not sizes:
             continue
         fig, ax = plt.subplots(figsize=(10.8, 5.7))
@@ -325,21 +352,13 @@ def plot_size_and_energy(rows, *, timing_rows=(), netket_refinements=None):
                 linestyle = "--" if method == "peps-simple-full" else "-"
                 if method == "peps" and label.startswith("Quimb Simple Update (D=4"):
                     marker, linestyle = "D", ":"
-                if refined and label == "NetKet Marshall (N hidden, 512 samples, 40 updates)":
-                    points = (dict(points) | refined).items()
-                    label = "NetKet Marshall (N hidden)"
+                if method in ("peps-simple-full", "yastn") and label.endswith("(D=4)"):
+                    marker = "s"
                 n_sites, values = zip(*sorted(points))
                 ax.plot(
                     n_sites, values, marker=marker, linestyle=linestyle, ms=4, lw=1.5,
                     label=label, color=color,
                 )
-        if refined:
-            n_sites, values = zip(*sorted(refined.items()))
-            ax.plot(
-                n_sites, values, marker="D", ms=6,
-                color=METHODS["netket-mc"][1], markeredgecolor="white", linestyle="none",
-                label="NetKet Marshall (200 updates)",
-            )
         ax.set(xlabel="Number of spins, N", ylabel=ylabel, xscale="log", yscale=scale)
         ax.set_xticks([
             n for n in ticks if min(sizes) <= n <= max(sizes)
@@ -402,11 +421,23 @@ def main():
     ]
     if pinned_yastn:
         timing_rows = [row for row in timing_rows if row["method"] != "yastn"] + pinned_yastn
-    plot_size_and_energy(
+    energy_rows = (
         read_screened_handoff_rows(warm_refinement_rows + warm_size_rows)
         + warm_refinement_rows + size_rows + d4_su_rows + warm_size_rows
         + read_warm_start_size_rows(archived_peps_rows)
-        + [row for row in archived_full_rows if json.loads(row["options"])["bond_dim"] == 2],
+        + [row for row in archived_full_rows if json.loads(row["options"])["bond_dim"] == 2]
+    )
+    tuned_rows = read_tuned_size_rows()
+    tuned_methods = {row["method"] for row in tuned_rows}
+    if tuned_methods:
+        energy_rows = [row for row in energy_rows if row["method"] not in tuned_methods] + tuned_rows
+    energy_rows += read_tuned_size_rows("accuracy-d4-*.csv", bond_dim=4)
+    timed_tuned_rows = [row for row in tuned_rows if row.get("update_seconds_estimate")]
+    tuned_timing_methods = {row["method"] for row in timed_tuned_rows}
+    if tuned_timing_methods:
+        timing_rows = [row for row in timing_rows if row["method"] not in tuned_timing_methods] + timed_tuned_rows
+    plot_size_and_energy(
+        energy_rows,
         timing_rows=timing_rows, netket_refinements=read_netket_refinements(),
     )
     wall_time_rows = [

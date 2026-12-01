@@ -4,6 +4,7 @@ import unittest
 import numpy as np
 
 from tensor_network.external_tn import (
+    _evolve_yastn_adaptive,
     solve_tenpy,
     solve_yastn,
     tenpy_spin_correlations,
@@ -15,6 +16,24 @@ from tensor_network.solvers import solve_exact
 
 
 class ExternalTensorNetworkTests(unittest.TestCase):
+    def test_ntu_reduces_the_step_at_a_plateau_and_retains_the_best_state(self):
+        state = np.zeros(1)
+        energies = iter((0.0, 0.0, -1.0, -0.9999, -0.9998))
+        attempted = []
+
+        def sweep(tau):
+            attempted.append(tau)
+            if len(attempted) % 2 == 0:
+                state[0] = next(energies)
+
+        best, energy, retained, trace = _evolve_yastn_adaptive(
+            state, sweep, lambda candidate: candidate[0], (0.15, 0.075), 8, 0.001,
+        )
+        self.assertEqual(attempted, [0.15] * 4 + [0.075] * 6)
+        self.assertEqual([(p.sweeps, p.decision) for p in trace if p.decision],
+                         [(4, "reduce_tau"), (10, "plateau")])
+        self.assertEqual((best[0], energy, retained), (-1.0, -1.0, 6))
+
     @unittest.skipUnless(importlib.util.find_spec("tenpy"), "TeNPy is an optional dependency")
     def test_tenpy_retains_diagonal_bonds_and_sz_symmetry(self):
         model = Heisenberg2D(3, 2, j2=0.5)

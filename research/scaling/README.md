@@ -4,7 +4,7 @@ The runs use open lattices with J₁ = 1, J₂ = 0.5, and seed 0. The host is a 
 
 Each case runs in a fresh process. `solver_seconds` includes state preparation and the reported energy. `order_seconds` measures squared Néel order separately. `wall_seconds` includes process startup and both stages. The driver samples process-tree RSS and records peak PyTorch allocated memory for CUDA. The default wall-time limit is 300 s per case. The RSS and CUDA allocation caps are each 4,096 MiB.
 
-The CSV energy and order error columns use a completed ED reference for the same lattice. The size sweep holds each method's solver budget fixed. Order measurements default to lattices of at most 16 sites. Cases that stop during order measurement retain their solver results.
+The CSV energy and order error columns use a completed ED reference for the same lattice. Order measurements default to lattices of at most 16 sites. Cases that stop during order measurement retain their solver results.
 
 ## Largest tested sizes
 
@@ -18,7 +18,8 @@ These are the largest lattices that returned energies on the measured ladders. M
 | Quimb Simple Update, CPU | 32×32 | 79.65 | Largest size tested in the five-minute sweep |
 | Quimb Simple Update, CUDA | 24×24 | 220.21 | 32×32 reached the five-minute deadline |
 | Quimb Full Update | 6×6 | 199.15 | Largest size tested in the five-minute sweep |
-| YASTN NTU, CPU | 6×6 | 63.88 | Largest size tested in the five-minute sweep |
+| Quimb Simple → Full Update, CPU | 10×10 | 582.98 | 40 SU sweeps and 48 FU sweeps at τ = 0.1 |
+| YASTN NTU, CPU | 10×10 | 152.89 | Eight sweeps at τ = 0.15 |
 | YASTN NTU, CUDA | 3×3 | 273.48 | Returned energy. The Néel-order measurement reached the five-minute deadline. |
 | NetKet sampled | 10×10 | 223.10 | Marshall size sweep at 40 updates and 512 samples |
 
@@ -30,19 +31,104 @@ Both scaling plots extend through 256 spins.
 
 The runtime plot estimates update time as the median measured step time multiplied by the step count. For SU → FU, it computes that product for each phase and adds the two estimates. The estimate covers sweeps or optimizer updates and excludes setup and final measurements. DMRG uses the sweeps it completed under the six-sweep cap. Matching completed runs contribute their median estimate. The timed cold Full Update series reaches 4×6. The 6×6 retry completed six of its 16 sweeps within five minutes. [Raw step timings](data/) · [Cold Full Update timing retry](data/step-times-full-large-retry.csv)
 
-The YASTN runtime curve uses a pass pinned to logical CPU 0. It measures one sweep at each of τ = 0.3, 0.1, 0.03, and 0.01, then multiplies the median by 16. The estimates increase across all eight lattice sizes. The 3×4 reference gave 20.75 s and 19.30 s, with a plotted median of 20.02 s. An earlier unpinned pass shifted from 10.51 s and 9.86 s to 3.38 s and 2.82 s per sweep within the 4×5 run, while Windows still reported battery power. On the four smallest lattices, the unpinned four-sweep estimates agreed within 11% with the medians from two full 16-sweep repeats in the same slower timing regime. [Pinned pass](data/step-times-yastn-pinned.csv) · [Reference repeat](data/step-times-yastn-anchor.csv) · [Unpinned pass](data/step-times-yastn-matched.csv) · [Full-sweep repeats](data/step-times-yastn-small-repeats.csv)
+The archived YASTN timing pass used logical CPU 0. It measured one sweep at each of τ = 0.3, 0.1, 0.03, and 0.01, then multiplied the median by 16. The estimates increased across all eight lattice sizes. The 3×4 reference gave 20.75 s and 19.30 s, with a median of 20.02 s. An earlier unpinned pass shifted from 10.51 s and 9.86 s to 3.38 s and 2.82 s per sweep within the 4×5 run, while Windows still reported battery power. On the four smallest lattices, the unpinned four-sweep estimates agreed within 11% with the medians from two full 16-sweep repeats in the same slower timing regime. [Pinned pass](data/step-times-yastn-pinned.csv) · [Reference repeat](data/step-times-yastn-anchor.csv) · [Unpinned pass](data/step-times-yastn-matched.csv) · [Full-sweep repeats](data/step-times-yastn-small-repeats.csv)
 
 The archived D = 2 SU runs show variation at large sizes. The two 24×24 estimates were 69.12 s and 172.94 s, with a median of 121.03 s. The completed 32×32 run gave 69.70 s. [Initial SU timings](data/step-times-simple-large.csv) · [Repeats at 16×16 and 24×24](data/step-times-simple-large-awake.csv) · [32×32 retry](data/step-times-simple-large-retry.csv)
 
-D = 2 Simple Update, cold-start Full Update, and YASTN ran 16 sweeps, four at each of τ = 0.3, 0.1, 0.03, and 0.01. D = 4 Simple Update uses 128 sweeps, 32 at each time step. Each cold FU gate allowed up to four local fit iterations. NetKet timing uses 40 optimizer updates from Marshall initialization. The energy curve uses 200 updates for its diamond markers. Sparse ED provides the small-lattice energy reference. The energy plot shows D = 4 standalone SU and D = 2 SU → FU refinement. [Five-minute size sweep](data/size-300s.csv) · [Five-minute PEPS sweep](data/peps-300s.csv) · [D = 4 Simple Update sweep](data/peps-su-cpu-d4-128-sweeps.csv) · [Marshall scaling sweep](data/netket-marshall-scaling.csv)
+D = 2 Simple Update and cold-start Full Update use 16 sweeps, four at each of τ = 0.3, 0.1, 0.03, and 0.01. D = 4 Simple Update uses 128 sweeps, 32 at each time step. Each cold FU gate allowed up to four local fit iterations. NetKet timing uses 40 optimizer updates from Marshall initialization. The NetKet energy curve uses up to 200 updates, with 40 for lattices that ran only in the initial size sweep. Sparse ED provides the small-lattice energy reference. The energy plot shows D = 4 standalone SU and D = 2 SU → FU refinement. [Five-minute size sweep](data/size-300s.csv) · [Five-minute PEPS sweep](data/peps-300s.csv) · [D = 4 Simple Update sweep](data/peps-su-cpu-d4-128-sweeps.csv) · [Marshall scaling sweep](data/netket-marshall-scaling.csv)
 
 The D = 4 Simple Update curve uses 4×6 at 24 spins and width-three strips at 36 and 48 spins. The 16-sweep 6×6 trial hit the five-minute deadline during the solve. At 128 sweeps, solver time was 75.16 s on 4×6 and 16.84 s on 3×16. [D = 4 extension](data/peps-su-cpu-d4-128-sweeps-extension.csv) · [16-sweep size sweep](data/peps-su-cpu-d4-sizes.csv)
 
+### Tuned schedules by lattice
+
+`spin-scale --peps-schedule tuned` uses the time steps selected on 6×6. Simple → Full caps the SU warm-up at 64 sweeps. It hands off when the energy per spin changes by at most 0.002 in each of two consecutive four-sweep blocks at the same time step. FU uses τ = 0.1, grouped environment refresh, and two fit iterations per gate. It checks energy every two sweeps and retains the preceding state if the increase exceeds 0.0002 per spin. The FU cap is 48 sweeps, with 120 on the six-spin D = 2 rectangle where longer training improved the energy. NTU uses τ = 0.15 for 48 sweeps at D = 2 through 16 spins, and eight sweeps above 16 spins.
+
+The tuned size runs use the open J₁ = 1, J₂ = 0.5 model, D = 2, and boundary cap 16. Seed 0 is standard, with seed 4 on the 4×6 Simple → Full point to match its screened starting state. Each plotted energy uses the tested schedule with the lowest median energy for its method, bond dimension, and lattice. The runtime curve uses that same schedule and counts all attempted sweeps, including a rejected FU block. The main sweep and the extended small-lattice sweep were pinned to logical CPUs 0 and 4, respectively. The NTU runtime drops at 4×5, where its budget decreases from 48 sweeps to eight.
+
+On 6×6 the tuned preset reproduced the selected checkpoints of −0.448805 per spin for Simple → Full and −0.441486 for NTU. On 4×6, 40 SU sweeps and 48 FU sweeps reached −0.443714 per spin, compared with −0.444166 for the earlier run with 64 SU and 16 FU sweeps. [Tuned FU on 4×6](data/tuned-fu-4x6.csv)
+
+| Lattice | SU sweeps | FU retained / attempted | Simple → Full E/N | NTU sweeps | NTU E/N |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2×2 | 24 | 48 / 48 | −0.414282 | 48 | −0.397767 |
+| 3×2 | 16 | 120 / 120 | −0.417948 | 48 | −0.410271 |
+| 3×3 | 24 | 48 / 48 | −0.418513 | 48 | −0.418370 |
+| 3×4 | 28 | 48 / 48 | −0.429731 | 48 | −0.428050 |
+| 4×4 | 40 | 48 / 48 | −0.437108 | 48 | −0.435604 |
+| 4×5 | 40 | 44 / 46 | −0.439392 | 8 | −0.431080 |
+| 4×6 | 40 | 48 / 48 | −0.443714 | 8 | −0.434649 |
+| 5×6 | 40 | 48 / 48 | −0.446008 | 8 | −0.438526 |
+| 6×6 | 40 | 48 / 48 | −0.448805 | 8 | −0.441486 |
+| 6×8 | 40 | 48 / 48 | −0.442601 | 8 | −0.442036 |
+| 8×8 | 40 | 48 / 48 | −0.449025 | 8 | −0.445720 |
+| 8×10 | 32 | 48 / 48 | −0.456086 | 8 | −0.446934 |
+| 10×10 | 40 | 48 / 48 | −0.446027 | 8 | −0.448435 |
+
+The 120-sweep FU trials improved the 3×2 D = 2 energy by 0.00637 per spin. The other lattices through 4×4 had lower energies with the 48-sweep budget. Increasing NTU from eight to 48 sweeps lowered the D = 2 energy at every small lattice by 0.00765 to 0.01617 per spin. The table includes 3×3 for completeness. [Full Update sweep](data/tuned-fu.csv) · [Large Full Update sweep](data/tuned-fu-large.csv) · [NTU sweep](data/tuned-ntu.csv) · [Large NTU sweep](data/tuned-ntu-large.csv) · [Small FU trials](data/tuned-small-fu.csv) · [Small NTU trials](data/tuned-small-ntu.csv)
+
+```sh
+spin-scale --stage size --methods peps-simple-full yastn --sizes 3x2 4x4 6x6 --peps-schedule tuned --time-steps --order-max-sites 0 --timeout-seconds 600 --output research/scaling/data/tuned-recheck.csv
+```
+
+### D = 2 convergence
+
+The convergence figure covers all 13 lattices from 2×2 through 10×10. Each row shows SU warm-up, FU refinement, and NTU against accumulated imaginary time, β = Στ. FU starts at its SU handoff time, and NTU follows its own clock from zero. The markers show energies measured every four SU sweeps and every two FU or NTU sweeps. Dotted lines mark the ED ground energy where available. Rejected FU checkpoints appear as crosses. [Convergence figure](peps-convergence.png) · [Checkpoint CSV directory](data/)
+
+```sh
+python research/scaling/peps_convergence.py --size 4x4 --method quimb
+python research/scaling/peps_convergence.py --size 4x4 --method ntu
+python research/scaling/peps_convergence.py --plot research/scaling/peps-convergence.png
+```
+
+The checkpoint files include sweeps and imaginary time. Pass `--axis sweeps` when plotting to use sweep counts within each phase.
+
+### Adaptive time steps
+
+`spin-scale --peps-schedule adaptive` tries smaller SU warm-up steps and reduces NTU's step when the energy levels off. Both use the magnitude of the energy change per spin. The tolerance scales with τ to compare changes per unit of imaginary time.
+
+- **SU → FU.** The first attempt uses τ = 0.1 and checks energy after each sweep. Two successive changes within ε = 0.004 before sweep 10 restart SU from the original tensors at τ = 0.05, then 0.025 if needed. From sweep 10 onward, that signal or the 16-sweep cap hands the state to FU. The FU settings match the tuned baseline. `--peps-warmup-taus`, `--peps-warmup-energy-tolerance`, and `--peps-warmup-steps-per-tau` set the trial parameters.
+- **NTU.** Start at τ = 0.15 and check energy every two sweeps. Two consecutive blocks whose energy changes average at most ε = 0.0015 per spin per sweep trigger τ = 0.075, then 0.0375. The run stops at the last plateau or when a stage reaches 20 sweeps. It returns the lowest measured checkpoint. `--peps-ntu-energy-tolerance` and `--peps-steps-per-tau` control the threshold and per-stage cap.
+
+The baseline and adaptive traces use D = 2 and the same initial seeds per lattice. The figure compares the adaptive preset with the tuned baseline. Dashed SU traces mark discarded attempts, diamonds mark reductions in τ, and crosses mark finite rejected checkpoints. Sweep timing counts every attempted sweep. Solver time includes checkpoint contractions. [Adaptive convergence figure](peps-adaptive-convergence.png) · [SU → FU data](data/adaptive-peps-fu.csv) · [NTU data](data/adaptive-peps-ntu.csv)
+
+The SU warm-up at τ = 0.1 improved the 2×2 and 3×2 energies by 0.00055 and 0.00028 per spin. For 4×6, 16 SU sweeps reached β = 1.6 and left the final FU energy 0.01490 above the tuned baseline. Starting SU at τ = 0.2 with ε = 0.002 gave 27 SU sweeps at 4×6 and final energy −0.443538 per spin, 0.000175 above the baseline. The same settings left differences of 0.000211 at 3×4 and 0.002664 at 4×4. A 2×2 probe with ε = 0.017 retried after five sweeps at τ = 0.1 and eight at 0.05. It handed off after 14 sweeps at 0.025 and used 27 SU sweeps in total. [τ = 0.2 trial](data/adaptive-peps-fu-tau02.csv) · [4×6 trial](data/adaptive-peps-fu-tau02-4x6.csv) · [2×2 retry trace](data/adaptive-peps-fu-retry.csv)
+
+The tighter NTU threshold ε = 0.0005 and a per-stage cap of 24 used 24–28 sweeps in place of 48 on the small lattices. The 2×2 energy decreased by 0.00097 per spin. The remaining differences were within 0.00068 per spin. [Tighter NTU trials](data/adaptive-peps-ntu-eps0005.csv)
+
+| Lattice | Fixed NTU E/N at 48 sweeps | Adaptive NTU sweeps | Adaptive NTU E/N |
+| --- | ---: | ---: | ---: |
+| 2×2 | −0.397767 | 28 | −0.398733 |
+| 3×2 | −0.410271 | 26 | −0.409592 |
+| 3×3 | −0.418370 | 24 | −0.417974 |
+| 3×4 | −0.428050 | 24 | −0.427586 |
+| 4×4 | −0.435604 | 26 | −0.435146 |
+
+In a sequential same-core NTU comparison, wall time changed from 26.9 to 16.5 s at 2×2 and from 121.1 to 68.2 s at 3×4. Per-sweep times also differed between runs. At 6×6, the adaptive preset used 22 sweeps and reached −0.447464 per spin, compared with −0.441486 after eight tuned sweeps. It took 563 s wall time, with 334 s of solver time outside the sweeps. [Fixed timing pair](data/adaptive-peps-timing-tuned.csv) · [Adaptive timing pair](data/adaptive-peps-timing-adaptive.csv) · [6×6 NTU trial](data/adaptive-peps-ntu-6x6.csv)
+
+```sh
+spin-scale --stage size --methods peps-simple-full yastn --sizes 2x2 3x2 3x4 4x4 --peps-schedule adaptive --time-steps --order-max-sites 0 --output research/scaling/data/adaptive-recheck.csv
+python research/scaling/peps_convergence.py --plot research/scaling/peps-adaptive-convergence.png --compare-adaptive research/scaling/data/adaptive-recheck.csv
+```
+
+### Small lattices against exact diagonalization
+
+Errors are differences from the ED ground energy per spin. The energy plot shows D = 4 checks as square markers. At 2×2, halving the FU time step and doubling its budget from 48 to 96 sweeps further reduced the D = 4 error from 0.00204 to 0.00049. At 3×4, Simple → Full retained 18 FU sweeps after 32 SU sweeps. [D = 4 FU trials](data/accuracy-d4-fu.csv) · [Finer FU time step](data/accuracy-d4-fu-finer.csv)
+
+| Lattice | ED E/N | D = 2 SU → FU error | D = 4 SU → FU error | D = 2 NTU error | D = 4 NTU error |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2×2 | −0.437500 | 0.023218 | 0.000493 | 0.039733 | 0.000026 |
+| 3×2 | −0.446314 | 0.028367 | 0.005103 | 0.036044 | 0.001292 |
+| 3×4 | −0.461209 | 0.031478 | 0.002655 | 0.033159 | 0.003983 |
+| 4×4 | −0.469097 | 0.031989 | — | 0.033493 | 0.005604 |
+
+At 3×2, the standard D = 4 NTU fit became unstable. Its energy turned positive after 32 sweeps at τ = 0.15. Reducing τ to 0.05 delayed the energy increase. With `--peps-ntu-regularized-fit`, the 32-sweep run at τ = 0.15 reached −0.445022 per spin. This option regularizes the YASTN truncation metric (`fix_metric=1`), tests EAT and SVD initializations, uses pseudoinverse cutoffs of 10⁻⁸, 10⁻⁶, and 10⁻⁴, and allows eight iterations per local fit. The D = 4 runs at 2×2 and 3×4 used 32 sweeps with the standard fit. [D = 4 NTU trials](data/accuracy-d4-ntu.csv) · [3×2 time-step trace](data/ntu-3x2-d4-trace.csv) · [Regularized 3×2 run](data/accuracy-d4-ntu-3x2-regularized.csv)
+
+At 4×4, D = 4 NTU reached −0.463494 per spin in 24 sweeps at τ = 0.15. The D = 4 FU runs reached their RSS limits. The first run used an environment cap of 16 and a 4 GiB RSS limit. The retry used an environment cap of eight and an 8 GiB RSS limit. At D = 3 with an environment cap of eight, 40 SU and 20 retained FU sweeps reached −0.460179 per spin, 0.008918 above ED. [24-sweep NTU run](data/accuracy-d4-ntu-4x4-retry.csv) · [4 GiB FU run](data/accuracy-d4-fu-4x4.csv) · [8 GiB FU retry](data/accuracy-d4-fu-4x4-env8.csv) · [D = 3 FU run](data/accuracy-d3-fu-4x4-env8.csv)
+
 ### Warm-start sweep counts
 
-The Simple → Full benchmarks use D = 2 and 64 SU sweeps on all 13 lattices, with 16 SU sweeps at each time step. The energy plot omits 3×3. The timing pass used one FU sweep at each of τ = 0.1 and 0.03, grouped environment refresh, and one local fit iteration per gate. The extended energy runs use τ = 0.1, 0.03, and 0.01, grouped environment refresh, and two fit iterations per gate. Energy points at 8×8 and 10×10 use measured checkpoints from trials that reached the deadline during further refinement. [Energy sweep](data/peps-simple-full-cpu-sizes.csv) · [Warm-start data](data/peps-warm-start.csv) · [Larger-lattice data](data/peps-warm-scaling.csv) · [Step timing pass](data/step-times-simple-full.csv)
+The archived Simple → Full runs used D = 2 and 64 SU sweeps, with 16 SU sweeps at each time step. The timing pass used one FU sweep at each of τ = 0.1 and 0.03, grouped environment refresh, and one local fit iteration per gate. The extended energy runs used τ = 0.1, 0.03, and 0.01, grouped environment refresh, and two fit iterations per gate. The 8×8 and 10×10 energy points used measured checkpoints from trials that reached the deadline during further refinement. [Energy sweep](data/peps-simple-full-cpu-sizes.csv) · [Warm-start data](data/peps-warm-start.csv) · [Larger-lattice data](data/peps-warm-scaling.csv) · [Step timing pass](data/step-times-simple-full.csv)
 
-| Lattice | SU sweeps | FU sweeps in energy plot | FU sweeps in runtime plot |
+| Lattice | SU sweeps | FU sweeps for energy | FU sweeps for runtime |
 | --- | ---: | ---: | ---: |
 | 2×2 | 64 | 2 | 2 |
 | 3×2 | 64 | 2 | 2 |
@@ -67,7 +153,7 @@ The fixed-schedule extensions lowered the boundary-MPS energy estimate at all fo
 | 6×6 | −0.423403 | −0.439947 | 516.20 s |
 | 6×8 | −0.436154 | −0.440690 | 116.59 s |
 
-On 4×6, a screen of six seeds after the same 64 SU sweeps identified seed 4 at −0.443103 per spin. The energy-monitored Full Update schedule took eight sweeps at τ = 0.1, four at 0.03, and four at 0.01. It reached −0.444166 per spin, with a shift below 2 × 10⁻¹¹ between measurement caps 16 and 32. The energy plot uses this checkpoint. Both seed-0 controls, with 24 and 64 SU sweeps, showed large energy excursions during the τ = 0.1 stage and reached their FU time budgets. On the same lattice, D = 2 YASTN NTU gave −0.439931 and Quimb DMRG at M = 16 gave −0.456513. [Seed screen](data/peps-4x6-d2-seed-screen.csv) · [Handoff trials](data/peps-4x6-d2-handoff.csv) · [YASTN reference](data/peps-300s.csv) · [DMRG reference](data/large.csv)
+On 4×6, a screen of six seeds after the same 64 SU sweeps identified seed 4 at −0.443103 per spin. The energy-monitored Full Update schedule took eight sweeps at τ = 0.1, four at 0.03, and four at 0.01. It reached −0.444166 per spin, with a shift below 2 × 10⁻¹¹ between measurement caps 16 and 32. This checkpoint appeared in the earlier energy plot. Both seed-0 controls, with 24 and 64 SU sweeps, showed large energy excursions during the τ = 0.1 stage and reached their FU time budgets. On the same lattice, D = 2 YASTN NTU gave −0.439931 and Quimb DMRG at M = 16 gave −0.456513. [Seed screen](data/peps-4x6-d2-seed-screen.csv) · [Handoff trials](data/peps-4x6-d2-handoff.csv) · [YASTN reference](data/peps-300s.csv) · [DMRG reference](data/large.csv)
 
 ## Imaginary-time handoff and refinement on 6×6
 

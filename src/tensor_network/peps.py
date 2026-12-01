@@ -10,7 +10,7 @@ from quimb.tensor import LocalHam2D, PEPS, SimpleUpdate
 from ._step_timing import StepObserver, time_step
 from .models import Heisenberg2D
 from .peps_measurement import _boundary_expectation
-from .result import GroundStateResult
+from .result import EnergyCheckpoint, GroundStateResult
 
 
 _DEFAULT_TAUS = (0.3, 0.1, 0.03, 0.01)
@@ -42,8 +42,10 @@ def _make_simple_update(
     hamiltonian: LocalHam2D,
     *,
     bond_dim: int,
+    step_observer: StepObserver | None = None,
+    synchronize=None,
 ) -> SimpleUpdate:
-    return SimpleUpdate(
+    solver = SimpleUpdate(
         state,
         hamiltonian,
         D=int(bond_dim),
@@ -51,6 +53,80 @@ def _make_simple_update(
         compute_energy_final=False,
         progbar=False,
     )
+    if step_observer is not None:
+        solver.sweep = time_step(solver.sweep, "su", step_observer, synchronize)
+    return solver
+
+
+def _quimb_checkpoints(solver, stages, stride):
+    yield 0.0, 0, solver.state
+    for tau, count in stages:
+        for offset in range(0, count, stride):
+            block = min(stride, count - offset)
+            previous = solver._n
+            solver.evolve(block, tau=tau)
+            if solver._n - previous != block:
+                raise RuntimeError("Quimb stopped before the next energy checkpoint")
+            yield tau, block, solver.state
+
+
+def _evolve_monitored(solver, stages, read_energy, *, plateau=None, max_increase=None, observe=None):
+    """Return the retained state, its total energy, and its completed sweeps."""
+    sweeps = stable = 0
+    previous = previous_tau = None
+    for tau, count, candidate in _quimb_checkpoints(solver, stages, 4 if plateau is not None else 2):
+        energy = read_energy(candidate)
+        rejected = previous is not None and max_increase is not None and (
+            not isfinite(energy) or energy - previous > max_increase
+        )
+        if observe is not None:
+            observe(tau, count, energy, rejected)
+        if rejected:
+            break
+        if not isfinite(energy):
+            raise FloatingPointError("PEPS returned a non-finite checkpoint energy")
+        if previous is not None and plateau is not None:
+            if tau != previous_tau:
+                stable = 0
+            stable = stable + 1 if abs(energy - previous) <= plateau else 0
+        state = candidate.copy(deep=True) if max_increase is not None else candidate
+        previous, previous_tau = energy, tau
+        sweeps += count
+        if stable >= 2:
+            break
+    return state, previous, sweeps
+
+
+def _adaptive_simple_warmup(initial, hamiltonian, read_energy, *, bond_dim, taus, limit,
+                            minimum, tolerance, n_sites, step_observer, checkpoints):
+    initial_energy = read_energy(initial) / n_sites
+    if not isfinite(initial_energy):
+        raise FloatingPointError("Simple Update returned a non-finite initial energy")
+    for attempt, tau in enumerate(taus, 1):
+        per_sweep = tolerance * tau / taus[0]
+        solver = _make_simple_update(
+            initial.copy(deep=True), hamiltonian, bond_dim=bond_dim, step_observer=step_observer,
+        )
+        previous, stable = initial_energy, 0
+        checkpoints.append(EnergyCheckpoint("SU", 0, tau, 0.0, previous, attempt))
+        states = _quimb_checkpoints(solver, ((tau, limit),), 1)
+        next(states)
+        for sweeps, (_, _, state) in enumerate(states, 1):
+            energy = read_energy(state) / n_sites
+            if not isfinite(energy):
+                raise FloatingPointError("Simple Update returned a non-finite checkpoint energy")
+            stable = stable + 1 if abs(energy - previous) <= per_sweep else 0
+            plateau = stable >= 2
+            retry = plateau and sweeps < minimum and attempt < len(taus)
+            handoff = sweeps == limit or (plateau and sweeps >= minimum)
+            decision = "retry" if retry else "handoff" if handoff else None
+            checkpoints.append(EnergyCheckpoint("SU", sweeps, tau, sweeps * tau, energy, attempt, decision))
+            if retry:
+                break
+            if handoff:
+                return state, sweeps
+            previous = energy
+    raise RuntimeError("Simple Update exhausted its warm-up schedule")
 
 
 def _evolve_peps_simple(
@@ -63,9 +139,9 @@ def _evolve_peps_simple(
     step_observer: StepObserver | None = None,
     synchronize=None,
 ) -> PEPS:
-    solver = _make_simple_update(state, hamiltonian, bond_dim=bond_dim)
-    if step_observer is not None:
-        solver.sweep = time_step(solver.sweep, "su", step_observer, synchronize)
+    solver = _make_simple_update(
+        state, hamiltonian, bond_dim=bond_dim, step_observer=step_observer, synchronize=synchronize,
+    )
     for tau in taus:
         solver.evolve(steps_per_tau, tau=tau)
     return solver.state
@@ -85,6 +161,9 @@ def solve_peps(
     full_update_fit_steps: int = 4,
     warmup_steps_per_tau: int = 16,
     warmup_taus: tuple[float, ...] = _DEFAULT_TAUS,
+    warmup_energy_tolerance: float | None = None,
+    warmup_min_sweeps: int | None = None,
+    full_update_max_energy_increase: float | None = None,
     device: Literal["cpu", "cuda"] = "cpu",
     cuda_precision: Literal["float64", "float32"] = "float64",
     step_observer: StepObserver | None = None,
@@ -103,6 +182,18 @@ def solve_peps(
     ``full_update_environment_refresh="group"``, Quimb reuses the boundary
     environment within groups of gates on disjoint site pairs.
 
+    ``warmup_energy_tolerance`` ends the SU warm-up after two successive
+    four-sweep blocks at the same time step change energy per spin by at
+    most this amount. ``full_update_max_energy_increase`` checks FU every
+    two sweeps and returns the preceding state if the increase exceeds
+    this per-spin threshold.
+
+    With ``warmup_min_sweeps``, SU checks energy after each sweep. Two
+    small successive changes before the minimum restart from the initial
+    tensors at the next step in ``warmup_taus``. At or after the minimum,
+    they trigger FU. The tolerance scales with tau. Each attempt has a
+    ``warmup_steps_per_tau`` cap.
+
     ``device="cuda"`` requires CUDA-enabled PyTorch. For a hybrid run, the
     warm-up uses CPU and the Full Update and energy contraction use CUDA.
     The result state uses NumPy for shared measurement routines.
@@ -116,6 +207,23 @@ def solve_peps(
     _validate_peps_inputs(model, bond_dim, boundary_bond_dim, steps_per_tau, taus)
     if update == "simple-full":
         _validate_peps_inputs(model, bond_dim, boundary_bond_dim, warmup_steps_per_tau, warmup_taus)
+    for name, tolerance in (
+        ("warmup_energy_tolerance", warmup_energy_tolerance),
+        ("full_update_max_energy_increase", full_update_max_energy_increase),
+    ):
+        if tolerance is not None and (not isfinite(tolerance) or tolerance < 0):
+            raise ValueError(f"{name} must be finite and nonnegative.")
+    if warmup_energy_tolerance is not None and update != "simple-full":
+        raise ValueError("warmup_energy_tolerance requires update='simple-full'.")
+    if warmup_min_sweeps is not None and (
+        warmup_energy_tolerance is None or isinstance(warmup_min_sweeps, bool)
+        or not isinstance(warmup_min_sweeps, Integral) or not 1 <= warmup_min_sweeps <= warmup_steps_per_tau
+    ):
+        raise ValueError("warmup_min_sweeps requires an energy tolerance and must be within the warm-up cap.")
+    if warmup_min_sweeps is not None and any(a <= b for a, b in zip(warmup_taus, warmup_taus[1:])):
+        raise ValueError("Adaptive warm-up time steps must decrease.")
+    if full_update_max_energy_increase is not None and update == "simple":
+        raise ValueError("full_update_max_energy_increase requires Full Update.")
     if device not in ("cpu", "cuda"):
         raise ValueError("device must be 'cpu' or 'cuda'")
     if cuda_precision not in ("float64", "float32"):
@@ -131,12 +239,32 @@ def solve_peps(
     start = perf_counter()
     hamiltonian = model.peps_hamiltonian()
     state = PEPS.rand(model.rows, model.cols, bond_dim=int(bond_dim), seed=seed)
+    retained_sweeps = {}
+    checkpoints = []
+    energy = None
+
+    def read_energy(candidate):
+        return float(_boundary_expectation(candidate, hamiltonian.terms, boundary_bond_dim))
+
     if update == "simple-full":
-        state = _evolve_peps_simple(
-            state, hamiltonian, bond_dim=bond_dim,
-            steps_per_tau=warmup_steps_per_tau, taus=warmup_taus,
-            step_observer=step_observer,
-        )
+        if warmup_energy_tolerance is None:
+            state = _evolve_peps_simple(
+                state, hamiltonian, bond_dim=bond_dim,
+                steps_per_tau=warmup_steps_per_tau, taus=warmup_taus,
+                step_observer=step_observer,
+            )
+        elif warmup_min_sweeps is not None:
+            state, retained_sweeps["su"] = _adaptive_simple_warmup(
+                state, hamiltonian, read_energy, bond_dim=bond_dim, taus=warmup_taus,
+                limit=warmup_steps_per_tau, minimum=warmup_min_sweeps, tolerance=warmup_energy_tolerance,
+                n_sites=model.n_sites, step_observer=step_observer, checkpoints=checkpoints,
+            )
+        else:
+            su = _make_simple_update(state, hamiltonian, bond_dim=bond_dim, step_observer=step_observer)
+            state, _, retained_sweeps["su"] = _evolve_monitored(
+                su, ((tau, warmup_steps_per_tau) for tau in warmup_taus), read_energy,
+                plateau=warmup_energy_tolerance * model.n_sites,
+            )
     if torch is not None:
         def to_cuda(array):
             return torch.as_tensor(array, dtype=getattr(torch, cuda_precision), device="cuda")
@@ -150,17 +278,38 @@ def solve_peps(
             step_observer=step_observer, synchronize=synchronize,
         )
     else:
-        from .peps_full import evolve_peps_full
+        from .peps_full import _make_full_update, evolve_peps_full
 
-        state = evolve_peps_full(
-            state, hamiltonian, bond_dim=bond_dim,
+        options = dict(
+            bond_dim=bond_dim,
             environment_bond_dim=full_update_environment_bond_dim,
             environment_refresh=full_update_environment_refresh,
-            steps_per_tau=steps_per_tau, taus=taus, fit_steps=full_update_fit_steps,
+            fit_steps=full_update_fit_steps,
             step_observer=step_observer, synchronize=synchronize,
         )
+        if full_update_max_energy_increase is None:
+            state = evolve_peps_full(state, hamiltonian, steps_per_tau=steps_per_tau, taus=taus, **options)
+        else:
+            fu = _make_full_update(state, hamiltonian, **options)
+            fu_sweeps, beta = 0, 0.0
 
-    energy = float(_boundary_expectation(state, hamiltonian.terms, boundary_bond_dim))
+            def observe(tau, count, total, rejected):
+                nonlocal fu_sweeps, beta
+                fu_sweeps += count
+                beta += count * tau
+                checkpoints.append(EnergyCheckpoint(
+                    "FU", fu_sweeps, tau, beta, total / model.n_sites if isfinite(total) else None,
+                    decision="rejected" if rejected else None,
+                ))
+
+            state, energy, retained_sweeps["fu"] = _evolve_monitored(
+                fu, ((tau, steps_per_tau) for tau in taus), read_energy,
+                max_increase=full_update_max_energy_increase * model.n_sites,
+                observe=observe if warmup_min_sweeps is not None else None,
+            )
+
+    if energy is None:
+        energy = read_energy(state)
     if not isfinite(energy):
         raise FloatingPointError("PEPS returned a non-finite energy.")
     method = "peps" if update == "simple" else f"peps-{update}"
@@ -175,4 +324,6 @@ def solve_peps(
         elapsed_seconds=perf_counter() - start,
         state=state,
         site_order=model.sites,
+        retained_sweeps=retained_sweeps or None,
+        energy_checkpoints=tuple(checkpoints),
     )

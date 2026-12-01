@@ -1,5 +1,6 @@
 """Independent tensor-network benchmarks with TeNPy and YASTN."""
 
+from functools import lru_cache
 from itertools import combinations
 from math import isfinite
 from numbers import Integral, Real
@@ -10,7 +11,7 @@ import numpy as np
 
 from ._step_timing import StepObserver, time_step
 from .models import Heisenberg2D, Site, SiteOrder
-from .result import GroundStateResult
+from .result import EnergyCheckpoint, GroundStateResult
 
 
 def solve_tenpy(
@@ -115,6 +116,8 @@ def solve_yastn(
     steps_per_tau: int = 6,
     taus: tuple[float, ...] = (0.3, 0.1, 0.03, 0.01),
     seed: int = 0,
+    regularized_fit: bool = False,
+    energy_tolerance: float | None = None,
     device: Literal["cpu", "cuda"] = "cpu",
     step_observer: StepObserver | None = None,
 ) -> GroundStateResult:
@@ -122,6 +125,13 @@ def solve_yastn(
 
     Diagonal exchanges use a gate spanning a two-edge path. Energy is
     estimated with a separate boundary-MPS bond cap on the final state.
+    ``regularized_fit`` uses YASTN's metric regularization, larger
+    pseudoinverse cutoffs, EAT and SVD initializations, and eight fit iterations.
+    With ``energy_tolerance``, two small changes in energy per spin over
+    successive two-sweep blocks trigger the next smaller step in ``taus``.
+    The tolerance is per sweep at the first time step and scales with tau.
+    A final plateau or the per-stage sweep cap ends evolution. The result
+    retains the measured checkpoint with the lowest energy.
     ``device="cuda"`` uses the optional PyTorch backend for both steps.
     """
     if min(model.rows, model.cols) < 2:
@@ -131,6 +141,11 @@ def solve_yastn(
     )
     if not taus or any(not isfinite(tau) or tau <= 0 for tau in taus):
         raise ValueError("taus must contain finite positive time steps")
+    if energy_tolerance is not None:
+        if not isfinite(energy_tolerance) or energy_tolerance < 0:
+            raise ValueError("energy_tolerance must be finite and nonnegative")
+        if any(a <= b for a, b in zip(taus, taus[1:])):
+            raise ValueError("Adaptive NTU time steps must decrease")
     if device not in ("cpu", "cuda"):
         raise ValueError("device must be 'cpu' or 'cuda'")
     torch = None
@@ -144,14 +159,27 @@ def solve_yastn(
         torch.cuda.synchronize()
     start = perf_counter()
     synchronize = torch.cuda.synchronize if torch is not None else None
-    schedule = ((tau, steps_per_tau) for tau in taus)
-    for _, state in _yastn_sweeps(
-        model, schedule, spin, fpeps, bond_dim=bond_dim, seed=seed,
-        step_observer=step_observer, synchronize=synchronize,
-    ):
-        pass
+    state, sweep = _make_yastn_sweep(
+        model, spin, fpeps, bond_dim=bond_dim, seed=seed,
+        regularized_fit=regularized_fit, step_observer=step_observer, synchronize=synchronize,
+    )
+    checkpoints = ()
+    retained_sweeps = None
+    if energy_tolerance is None:
+        for tau in taus:
+            for _ in range(steps_per_tau):
+                sweep(tau)
+        energy = _yastn_energy(model, state, boundary_bond_dim, spin, fpeps)
+    else:
+        def measure(candidate):
+            return _yastn_energy(model, candidate, boundary_bond_dim, spin, fpeps) / model.n_sites
 
-    energy = _yastn_energy(model, state, boundary_bond_dim, spin, fpeps)
+        state, best, sweeps, checkpoints = _evolve_yastn_adaptive(
+            state, sweep, measure, taus, steps_per_tau, energy_tolerance,
+        )
+        energy = best * model.n_sites
+        retained_sweeps = {"ntu": sweeps}
+
     if torch is not None:
         torch.cuda.synchronize()
     if not isfinite(energy):
@@ -163,13 +191,15 @@ def solve_yastn(
         elapsed_seconds=perf_counter() - start,
         state=state,
         site_order=model.sites,
+        retained_sweeps=retained_sweeps,
+        energy_checkpoints=checkpoints,
     )
 
 
-def _yastn_sweeps(
-    model, schedule, spin, fpeps, *, bond_dim, seed, step_observer=None, synchronize=None,
+def _make_yastn_sweep(
+    model, spin, fpeps, *, bond_dim, seed, regularized_fit=False,
+    step_observer=None, synchronize=None,
 ):
-    """Yield the current PEPS, which subsequent sweeps update in place."""
     geometry = fpeps.SquareLattice(dims=(model.rows, model.cols), boundary="obc")
     up, down = spin.vec_z(1), spin.vec_z(-1)
     angles = np.random.default_rng(seed).normal(scale=0.25, size=model.n_sites)
@@ -181,9 +211,16 @@ def _yastn_sweeps(
     environment = fpeps.EnvNTU(state, which="NN")
     truncation = {"D_total": bond_dim, "tol": 1e-12}
     spin_ops = (spin.I(), spin.sz(), spin.sp(), spin.sm())
+    fit_options = {"initialization": "SVD", "pinv_cutoffs": (1e-12, 1e-9), "max_iter": 4}
+    if regularized_fit:
+        fit_options.update(
+            initialization="EAT_SVD", fix_metric=1,
+            pinv_cutoffs=(1e-8, 1e-6, 1e-4), max_iter=8,
+        )
     evolution_step = time_step(fpeps.evolution_step_, "ntu", step_observer, synchronize)
-    yield 0.0, state
-    for tau, steps_per_tau in schedule:
+
+    @lru_cache(maxsize=1)
+    def symmetric_gates(tau):
         local_gates = {
             coupling: fpeps.gates.gate_nn_Heisenberg(coupling, tau / 2, *spin_ops).G
             for coupling in {coupling for _, _, coupling in model.bonds}
@@ -192,17 +229,59 @@ def _yastn_sweeps(
         for a, b, coupling in model.bonds:
             path = (a, b) if a[0] == b[0] or a[1] == b[1] else (a, (a[0], b[1]), b)
             gates.append(fpeps.Gate(local_gates[coupling], path))
-        symmetric_gates = gates + gates[::-1]
+        return gates + gates[::-1]
+
+    def sweep(tau):
+        evolution_step(environment, symmetric_gates(tau), opts_svd=truncation, **fit_options)
+
+    return state, sweep
+
+
+def _yastn_sweeps(model, schedule, spin, fpeps, **options):
+    """Yield the current PEPS, which subsequent sweeps update in place."""
+    state, sweep = _make_yastn_sweep(model, spin, fpeps, **options)
+    yield 0.0, state
+    for tau, steps_per_tau in schedule:
         for _ in range(steps_per_tau):
-            evolution_step(
-                environment,
-                symmetric_gates,
-                opts_svd=truncation,
-                initialization="SVD",
-                pinv_cutoffs=(1e-12, 1e-9),
-                max_iter=4,
-            )
+            sweep(tau)
             yield tau, state
+
+
+def _evolve_yastn_adaptive(state, sweep, measure, taus, limit, tolerance):
+    best = previous = measure(state)
+    if not isfinite(best):
+        raise FloatingPointError("YASTN returned a non-finite initial energy")
+    best_state = state.copy()
+    sweeps = best_sweep = 0
+    beta = 0.0
+    checkpoints = [EnergyCheckpoint("NTU", 0, taus[0], beta, best)]
+    for stage, tau in enumerate(taus, 1):
+        stable = 0
+        per_sweep = tolerance * tau / taus[0]
+        for offset in range(0, limit, 2):
+            count = min(2, limit - offset)
+            for _ in range(count):
+                sweep(tau)
+            sweeps += count
+            beta += count * tau
+            energy = measure(state)
+            if not isfinite(energy):
+                checkpoints.append(EnergyCheckpoint("NTU", sweeps, tau, beta, None, stage, "rejected"))
+                return best_state, best, best_sweep, tuple(checkpoints)
+            if energy < best:
+                best_state, best, best_sweep = state.copy(), energy, sweeps
+            stable = stable + 1 if abs(energy - previous) <= per_sweep * count else 0
+            previous = energy
+            plateau = stable >= 2
+            decision = ("reduce_tau" if stage < len(taus) else "plateau") if plateau else None
+            if not plateau and offset + count == limit:
+                decision = "sweep_cap"
+            checkpoints.append(EnergyCheckpoint("NTU", sweeps, tau, beta, energy, stage, decision))
+            if plateau:
+                break
+        else:
+            break
+    return best_state, best, best_sweep, tuple(checkpoints)
 
 
 def _yastn_energy(model, state, boundary_bond_dim, spin, fpeps):
