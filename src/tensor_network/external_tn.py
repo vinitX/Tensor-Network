@@ -169,7 +169,7 @@ def solve_yastn(
 def _yastn_sweeps(
     model, schedule, spin, fpeps, *, bond_dim, seed, step_observer=None, synchronize=None,
 ):
-    """Yield the current PEPS at initialization and after each native sweep."""
+    """Yield the current PEPS, which subsequent sweeps update in place."""
     geometry = fpeps.SquareLattice(dims=(model.rows, model.cols), boundary="obc")
     up, down = spin.vec_z(1), spin.vec_z(-1)
     angles = np.random.default_rng(seed).normal(scale=0.25, size=model.n_sites)

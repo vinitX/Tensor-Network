@@ -69,6 +69,56 @@ The fixed-schedule extensions lowered the boundary-MPS energy estimate at all fo
 
 On 4×6, a screen of six seeds after the same 64 SU sweeps identified seed 4 at −0.443103 per spin. The energy-monitored Full Update schedule took eight sweeps at τ = 0.1, four at 0.03, and four at 0.01. It reached −0.444166 per spin, with a shift below 2 × 10⁻¹¹ between measurement caps 16 and 32. The energy plot uses this checkpoint. Both seed-0 controls, with 24 and 64 SU sweeps, showed large energy excursions during the τ = 0.1 stage and reached their FU time budgets. On the same lattice, D = 2 YASTN NTU gave −0.439931 and Quimb DMRG at M = 16 gave −0.456513. [Seed screen](data/peps-4x6-d2-seed-screen.csv) · [Handoff trials](data/peps-4x6-d2-handoff.csv) · [YASTN reference](data/peps-300s.csv) · [DMRG reference](data/large.csv)
 
+## Imaginary-time handoff and refinement on 6×6
+
+The size benchmarks use τ = 0.3, 0.1, 0.03, and 0.01 for SU, cold-start FU, and NTU, with four sweeps per step at D = 2. The SU warm-up uses sixteen per step. The longer warm-start FU runs use τ = 0.1, 0.03, and 0.01. Each NTU sweep applies the forward and reverse gate lists with half steps, so its accumulated time increases by one full τ.
+
+The first study compared the original steps with half steps at matched imaginary time. The final E/N changed by −0.001250 for SU, +0.000022 for FU, and +0.000096 for NTU. The follow-up uses the original step sizes. [First study checkpoints](data/imaginary-time-6x6.csv)
+
+SU hands off after two consecutive four-sweep blocks at the same τ each change E/N by at most 0.002. The observed handoff was at sweep 40 and imaginary time 6.64, saving 24 sweeps from the fixed warm-up. Its last two block changes were 0.000662 and 0.000618 per spin.
+
+| Method | τ and completed sweeps | Total imaginary time |
+| --- | --- | ---: |
+| SU | 16 at 0.3, 16 at 0.1, 8 at 0.03 | 6.64 |
+| FU after SU | 48 at 0.1, 10 at 0.03 | 5.10 |
+| NTU reference | 4 each at 0.3, 0.1, 0.03, and 0.01 | 1.76 |
+
+All traces use D = 2, J₁ = 1, J₂ = 0.5, and seed 0. FU counts sweeps and imaginary time from its SU handoff. It uses grouped environment refresh, environment cap 16, and two local fit iterations per gate. Energy measurements use boundary cap 16, with a cap-32 check at each endpoint.
+
+FU checks the energy every two sweeps and retains the preceding state if E/N rises by more than 0.0002. It rejected sweep 60 and retained sweep 58 at E/N = −0.449015. The cap-32 check gave −0.449018. The earlier 24-sweep FU run ended at −0.434344 at imaginary time 1.12 after 64 SU sweeps. The last two retained FU sweeps lowered E/N by 0.000016. The exploratory run through all 72 planned sweeps showed a large energy rise in the final τ = 0.01 stage. [Exploratory trace](data/imaginary-time-unguarded-6x6.csv)
+
+![6×6 energy histories versus sweeps and imaginary time](imaginary-time-6x6.png)
+
+Markers show measured checkpoints. Gray dashed lines show the earlier fixed SU and FU schedules. Vertical lines on the right mark changes in τ. The NTU trace comes from the first study. [Follow-up checkpoints](data/imaginary-time-adaptive-6x6.csv)
+
+Use `--su-epsilon` to adjust the handoff threshold and `--data` to choose a fresh CSV path for another run.
+
+```sh
+python research/scaling/imaginary_time.py
+python research/scaling/imaginary_time.py --plot research/scaling/imaginary-time-6x6.png
+```
+
+### Coarser FU and shorter NTU
+
+Both FU proposals start from the same 40-sweep SU state and target FU imaginary time 4.8. The two-sweep energy guard also checks a shorter block at the end of an odd-length stage.
+
+| FU schedule | Sweeps to reach 4.8 | E/N measured at 4.8 |
+| --- | ---: | ---: |
+| 48 at 0.1 | 48 | −0.448805 |
+| 24 at 0.2 | 24 | −0.445469 |
+| 10 at 0.3, 5 at 0.2, 8 at 0.1 | 23 | −0.444535 |
+
+The constant-step run retained sweep 22 at E/N = −0.445685 and imaginary time 4.4 after the guard rejected sweep 24. The additional ten sweeps at τ = 0.03 in the previous reference lowered E/N by 0.000210, from −0.448805 to −0.449015.
+
+![FU and NTU schedule comparison on 6×6](imaginary-time-schedules-6x6.png)
+
+The FU curves show retained checkpoints, and the vertical guide marks imaginary time 4.8. For NTU at imaginary time 1.6, the original eight sweeps gave E/N = −0.445204. Eight sweeps at τ = 0.15 followed by eight at 0.05 gave −0.445071, an increase of 0.000132 per spin. [Schedule comparison checkpoints](data/imaginary-time-schedules-6x6.csv)
+
+```sh
+python research/scaling/imaginary_time.py --compare-schedules
+python research/scaling/imaginary_time.py --compare-schedules --plot research/scaling/imaginary-time-schedules-6x6.png
+```
+
 ## Accuracy and solver budgets
 
 The [CPU sweep](data/cpu.csv) varies one parameter at a time within each listed comparison. The table shows absolute deviations from ED on the same lattice. The MPS runs use six sweeps and the PEPS runs use four sweeps per time step.
