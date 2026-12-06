@@ -8,6 +8,15 @@ from quimb.tensor import FullUpdate, LocalHam2D, PEPS
 from ._step_timing import StepObserver, time_step
 
 
+def _full_update_optimizer(optimize):
+    if not isinstance(optimize, str) or optimize not in ("auto", "auto-hq"):
+        return optimize
+    from cotengra.presets import AutoHQOptimizer, AutoOptimizer
+
+    # Avoid spawning Windows workers from notebooks and inline Python sessions.
+    return (AutoHQOptimizer if optimize == "auto-hq" else AutoOptimizer)(parallel=False)
+
+
 def _make_full_update(
     state: PEPS,
     hamiltonian: LocalHam2D,
@@ -16,6 +25,7 @@ def _make_full_update(
     environment_bond_dim: int = 16,
     environment_refresh: Literal["term", "group"] = "term",
     fit_steps: int = 4,
+    contract_optimize="greedy",
     step_observer: StepObserver | None = None,
     synchronize=None,
 ) -> FullUpdate:
@@ -45,6 +55,7 @@ def _make_full_update(
         compute_energy_final=False,
         progbar=False,
     )
+    solver.contract_optimize = _full_update_optimizer(contract_optimize)
     if step_observer is not None:
         solver.sweep = time_step(solver.sweep, "fu", step_observer, synchronize)
     return solver
@@ -60,13 +71,14 @@ def evolve_peps_full(
     environment_bond_dim: int = 16,
     environment_refresh: Literal["term", "group"] = "term",
     fit_steps: int = 4,
+    contract_optimize="greedy",
     step_observer: StepObserver | None = None,
     synchronize=None,
 ) -> PEPS:
     """Evolve a copy using capped boundary environments for the local fits."""
     solver = _make_full_update(
         state, hamiltonian, bond_dim=bond_dim, environment_bond_dim=environment_bond_dim,
-        environment_refresh=environment_refresh, fit_steps=fit_steps,
+        environment_refresh=environment_refresh, fit_steps=fit_steps, contract_optimize=contract_optimize,
         step_observer=step_observer, synchronize=synchronize,
     )
     for tau in taus:

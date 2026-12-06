@@ -352,8 +352,11 @@ def plot_size_and_energy(rows, *, timing_rows=(), netket_refinements=None):
                 linestyle = "--" if method == "peps-simple-full" else "-"
                 if method == "peps" and label.startswith("Quimb Simple Update (D=4"):
                     marker, linestyle = "D", ":"
-                if method in ("peps-simple-full", "yastn") and label.endswith("(D=4)"):
-                    marker = "s"
+                if method in ("peps-simple-full", "yastn"):
+                    if label.endswith("(D=3)"):
+                        marker = "P"
+                    elif label.endswith("(D=4)"):
+                        marker = "s"
                 n_sites, values = zip(*sorted(points))
                 ax.plot(
                     n_sites, values, marker=marker, linestyle=linestyle, ms=4, lw=1.5,
@@ -431,11 +434,14 @@ def main():
     tuned_methods = {row["method"] for row in tuned_rows}
     if tuned_methods:
         energy_rows = [row for row in energy_rows if row["method"] not in tuned_methods] + tuned_rows
+    d3_rows = read_tuned_size_rows("d3-*.csv", bond_dim=3)
+    energy_rows += d3_rows
     energy_rows += read_tuned_size_rows("accuracy-d4-*.csv", bond_dim=4)
     timed_tuned_rows = [row for row in tuned_rows if row.get("update_seconds_estimate")]
     tuned_timing_methods = {row["method"] for row in timed_tuned_rows}
     if tuned_timing_methods:
         timing_rows = [row for row in timing_rows if row["method"] not in tuned_timing_methods] + timed_tuned_rows
+    timing_rows += [row for row in d3_rows if row.get("update_seconds_estimate")]
     plot_size_and_energy(
         energy_rows,
         timing_rows=timing_rows, netket_refinements=read_netket_refinements(),

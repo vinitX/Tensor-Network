@@ -35,7 +35,7 @@ The archived YASTN timing pass used logical CPU 0. It measured one sweep at each
 
 The archived D = 2 SU runs show variation at large sizes. The two 24×24 estimates were 69.12 s and 172.94 s, with a median of 121.03 s. The completed 32×32 run gave 69.70 s. [Initial SU timings](data/step-times-simple-large.csv) · [Repeats at 16×16 and 24×24](data/step-times-simple-large-awake.csv) · [32×32 retry](data/step-times-simple-large-retry.csv)
 
-D = 2 Simple Update and cold-start Full Update use 16 sweeps, four at each of τ = 0.3, 0.1, 0.03, and 0.01. D = 4 Simple Update uses 128 sweeps, 32 at each time step. Each cold FU gate allowed up to four local fit iterations. NetKet timing uses 40 optimizer updates from Marshall initialization. The NetKet energy curve uses up to 200 updates, with 40 for lattices that ran only in the initial size sweep. Sparse ED provides the small-lattice energy reference. The energy plot shows D = 4 standalone SU and D = 2 SU → FU refinement. [Five-minute size sweep](data/size-300s.csv) · [Five-minute PEPS sweep](data/peps-300s.csv) · [D = 4 Simple Update sweep](data/peps-su-cpu-d4-128-sweeps.csv) · [Marshall scaling sweep](data/netket-marshall-scaling.csv)
+D = 2 Simple Update and cold-start Full Update use 16 sweeps, four at each of τ = 0.3, 0.1, 0.03, and 0.01. D = 4 Simple Update uses 128 sweeps, 32 at each time step. Each cold FU gate allowed up to four local fit iterations. NetKet timing uses 40 optimizer updates from Marshall initialization. The NetKet energy curve uses up to 200 updates, with 40 for lattices that ran only in the initial size sweep. Sparse ED provides the small-lattice energy reference. [Five-minute size sweep](data/size-300s.csv) · [Five-minute PEPS sweep](data/peps-300s.csv) · [D = 4 Simple Update sweep](data/peps-su-cpu-d4-128-sweeps.csv) · [Marshall scaling sweep](data/netket-marshall-scaling.csv)
 
 The D = 4 Simple Update curve uses 4×6 at 24 spins and width-three strips at 36 and 48 spins. The 16-sweep 6×6 trial hit the five-minute deadline during the solve. At 128 sweeps, solver time was 75.16 s on 4×6 and 16.84 s on 3×16. [D = 4 extension](data/peps-su-cpu-d4-128-sweeps-extension.csv) · [16-sweep size sweep](data/peps-su-cpu-d4-sizes.csv)
 
@@ -108,6 +108,12 @@ In a sequential same-core NTU comparison, wall time changed from 26.9 to 16.5 s 
 spin-scale --stage size --methods peps-simple-full yastn --sizes 2x2 3x2 3x4 4x4 --peps-schedule adaptive --time-steps --order-max-sites 0 --output research/scaling/data/adaptive-recheck.csv
 python research/scaling/peps_convergence.py --plot research/scaling/peps-adaptive-convergence.png --compare-adaptive research/scaling/data/adaptive-recheck.csv
 ```
+
+### Bond dimension three
+
+The D = 3 runs use boundary cap 16 to measure energy. Each worker uses one BLAS thread and is pinned to a logical CPU. The sweeps at different sizes ran concurrently. The plots use plus-sign markers for D = 3 SU → FU and NTU. Each point uses the tested configuration with the lowest median energy for that lattice and method, together with its measured sweep timings. The retained sweep count records how many sweeps produced the reported state. The update time estimate also includes sweeps that were attempted and rolled back.
+
+Through 4×4, the SU warm-up starts at τ = 0.2, with a 10-sweep minimum, 32-sweep cap per attempt, and ε = 0.002 per spin. The first FU runs use τ = 0.1, up to 32 sweeps, grouped refresh at environment cap 8, and two local fit steps. The 2×2 and 3×2 trials also tested τ = 0.05 and environment cap 16. NTU uses adaptive steps of 0.15, 0.075, and 0.0375 through 4×4, with ε = 0.0005 and a 24-sweep cap per step. [Small SU → FU trials](data/d3-fu-small.csv) · [Finer FU step](data/d3-fu-small-finer.csv) · [Small NTU trials](data/d3-ntu-small.csv)
 
 ### Small lattices against exact diagonalization
 
@@ -409,6 +415,31 @@ On 3×4, the 16-sweep and four-sweep solver times were 156.16 s and 37.33 s on C
 CPU wall time was lower in every completed pair. On the width-three one-sweep strips, RTX wall time was 2.5%, 5.2%, and 6.7% higher at 18, 24, and 30 spins. At 3×6, the solver took 45.08 s on CPU and 43.02 s on the RTX. Startup and other process overhead put the CPU ahead on wall time. The one-sweep CPU and RTX energies agreed within machine precision on all three strips. [3×8 four-sweep attempt](data/peps-full-d4-four-sweeps-long.csv) · [4×4 attempt](data/peps-full-d4-four-sweeps-wide.csv) · [One-sweep probes](data/peps-full-d4-one-sweep.csv)
 
 The small 3×2 four-sweep runs differed by 0.15819 in energy per spin. A CPU diagnostic found that 180 of its 360 local fits had numerical rank 32 in a 64-dimensional system. This is consistent with the full-rank assumption of PyTorch's CUDA least-squares driver. On 3×4 and 3×6, the four-sweep CPU and RTX energies agreed within 4 × 10⁻¹² per spin. [PyTorch 2.8 least squares](https://docs.pytorch.org/docs/2.8/generated/torch.linalg.lstsq.html)
+
+### 10×10 Full Update at D = 4
+
+The profiles use the open-boundary Heisenberg model with J₁ = 1 and J₂ = 0.5 on the RTX 4080 Laptop GPU with PyTorch 2.8.0, CUDA 12.8, and Quimb 1.16.0. Every run starts from the same seed-0 state after 16 CPU Simple Update sweeps at τ = 0.3, 0.1, 0.03, and 0.01, with four sweeps at each step. Each FU sweep applies 342 gates at τ = 0.1, with eight grouped environment builds, an environment bond cap of 16, and two ALS fit iterations per gate. Energy uses FP64 boundary contraction with a bond cap of 16. Each GPU phase timer synchronizes CUDA before and after the operation. The environment timer includes tensor conditioning, and the fit timer includes contractions and least-squares solves.
+
+| GPU evolution | Gates | Environments (s) | Fits (s) | FU sweep (s) | Energy evaluation (s) | Peak allocated (MiB) | Energy per spin |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Greedy FP64](data/fu-profile-10x10-baseline.csv) | 98/342 | 54.91 | 231.47 | — | — | 6,184 | — |
+| [Native `auto-hq` FP64](data/fu-profile-10x10-autohq.csv) | 342/342 | 222.13 | 316.98 | 543.10 | — | 109 | — |
+| [Native `auto-hq` FP32](data/fu-profile-10x10-autohq-fp32.csv) | 342/342 | 30.92 | 304.47 | 339.06 | 65.42 | 59 | −0.218577640 |
+| [In-process `auto` FP64](data/fu-profile-10x10-auto-serial.csv) | 342/342 | 221.29 | 97.13 | 322.36 | 25.58 | 117 | −0.218577606 |
+| [In-process `auto` FP32, sweep 1](data/fu-profile-10x10-auto-serial-fp32.csv) | 342/342 | 31.08 | 87.93 | 122.58 | 25.92 | 110 | −0.218577603 |
+| [In-process `auto` FP32, sweep 2](data/fu-profile-10x10-auto-serial-fp32.csv) | 342/342 | 31.34 | 20.12 | 55.25 | 10.50 | 110 | −0.231903321 |
+
+Each row reports a single sweep or its completed prefix. GPU memory is peak PyTorch tensor allocation through that row, including a completed energy evaluation. The greedy worker reached its 300 s limit after 98 gates. With native `auto-hq` at the same precision, the same 98 fits took 77.41 s and peak CUDA tensor allocation fell from 6,184 MiB to about 109 MiB. That run completed its FU sweep and reached its 600 s limit during energy evaluation. On a separate 3×4 D = 4 check, the greedy, `auto`, and `auto-hq` paths gave exact-contraction energies that agreed within 10⁻¹⁰ per spin.
+
+The in-process `auto` path search reduced sampled planning time in the first 24 FP32 fits from 13.97 s to 4.80 s. During the same sampled fits, local contractions took 5.61 s including path search, and least-squares solves took 0.65 s. At fixed `auto` settings, FP32 shortened the eight environment builds from 221.29 s to 31.08 s. The first-sweep FP32 and FP64 results agreed within 3.1 × 10⁻⁹ energy per spin. The shared SU state measured −0.205057 per spin. [SU energy reference](data/fu-profile-warm-reference.csv)
+
+The two-sweep FP32 job took 225.52 s end to end, including SU warm-up, GPU setup, and both FP64 energy evaluations. With cached paths, the second sweep spent 20.12 s on fits, down from 87.93 s in the first. Its 31.34 s of environment construction accounted for 57% of sweep time.
+
+Use `--peps-full-contract-optimize auto` or `auto-hq` in `spin-scale` or `spin-benchmark`. The Python solver accepts `full_update_contract_optimize` with the same values. These path searches run in the solver process. The profiling script can use Quimb's native presets for comparison or select the package's path search with `--serial-path-search`. With `--detail-gates`, it separately times the local contractions, path searches, and least-squares solves for the specified number of initial gates per sweep.
+
+```sh
+python research/scaling/profile_full_update.py --optimizer auto --energy-optimizer auto --serial-path-search --dtype float32 --energy-dtype float64 --sweeps 2 --measure-each-sweep --detail-gates 24 --output research/scaling/data/fu-profile-10x10-recheck.csv
+```
 
 ## Reproduce
 

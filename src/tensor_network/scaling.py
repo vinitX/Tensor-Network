@@ -137,6 +137,8 @@ def _cases(args):
             for key, value in (
                 ("taus", args.peps_full_taus),
                 ("full_update_fit_steps", args.peps_full_fit_steps),
+                ("full_update_contract_optimize", args.peps_full_contract_optimize),
+                ("full_update_max_energy_increase", args.peps_full_max_energy_increase),
                 ("full_update_environment_bond_dim", args.peps_full_environment_bond_dim),
                 ("full_update_environment_refresh", args.peps_full_environment_refresh),
             ):
@@ -320,6 +322,11 @@ def main(argv: list[str] | None = None) -> int:
         help="use YASTN metric regularization and a larger local fit budget",
     )
     parser.add_argument("--peps-full-fit-steps", type=_positive_int, help="Full Update fit iterations per gate")
+    parser.add_argument("--peps-full-contract-optimize", choices=("greedy", "auto", "auto-hq"))
+    parser.add_argument(
+        "--peps-full-max-energy-increase", type=float,
+        help="roll back a Full Update block when energy per spin rises by more than this amount",
+    )
     parser.add_argument("--peps-full-environment-bond-dim", type=_positive_int)
     parser.add_argument("--peps-full-environment-refresh", choices=("term", "group"))
     parser.add_argument("--netket-iterations", type=_positive_int, dest="iterations")

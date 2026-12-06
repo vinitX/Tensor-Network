@@ -159,6 +159,7 @@ def solve_peps(
     full_update_environment_bond_dim: int = 16,
     full_update_environment_refresh: Literal["term", "group"] = "term",
     full_update_fit_steps: int = 4,
+    full_update_contract_optimize: str = "greedy",
     warmup_steps_per_tau: int = 16,
     warmup_taus: tuple[float, ...] = _DEFAULT_TAUS,
     warmup_energy_tolerance: float | None = None,
@@ -181,6 +182,8 @@ def solve_peps(
     bond dimension and local fit budget during optimization. With
     ``full_update_environment_refresh="group"``, Quimb reuses the boundary
     environment within groups of gates on disjoint site pairs.
+    ``full_update_contract_optimize`` selects the contraction-path search
+    for the local fits and energy measurements in Full Update modes.
 
     ``warmup_energy_tolerance`` ends the SU warm-up after two successive
     four-sweep blocks at the same time step change energy per spin by at
@@ -242,9 +245,14 @@ def solve_peps(
     retained_sweeps = {}
     checkpoints = []
     energy = None
+    optimize = "greedy"
+    if update != "simple":
+        from .peps_full import _full_update_optimizer
+
+        optimize = _full_update_optimizer(full_update_contract_optimize)
 
     def read_energy(candidate):
-        return float(_boundary_expectation(candidate, hamiltonian.terms, boundary_bond_dim))
+        return float(_boundary_expectation(candidate, hamiltonian.terms, boundary_bond_dim, optimize=optimize))
 
     if update == "simple-full":
         if warmup_energy_tolerance is None:
@@ -285,6 +293,7 @@ def solve_peps(
             environment_bond_dim=full_update_environment_bond_dim,
             environment_refresh=full_update_environment_refresh,
             fit_steps=full_update_fit_steps,
+            contract_optimize=optimize,
             step_observer=step_observer, synchronize=synchronize,
         )
         if full_update_max_energy_increase is None:

@@ -48,6 +48,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--peps-full-environment-bond-dim", type=int, default=16)
     parser.add_argument("--peps-full-environment-refresh", choices=("term", "group"), default="term")
     parser.add_argument("--peps-full-fit-steps", type=int, default=4)
+    parser.add_argument("--peps-full-contract-optimize", choices=("greedy", "auto", "auto-hq"), default="greedy")
     parser.add_argument(
         "--peps-warmup-steps-per-tau", type=int, default=16,
         help="Simple Update sweeps per time step for peps-simple-full",
@@ -124,6 +125,7 @@ def main(argv: list[str] | None = None) -> int:
             "full_update_environment_bond_dim": args.peps_full_environment_bond_dim,
             "full_update_environment_refresh": args.peps_full_environment_refresh,
             "full_update_fit_steps": args.peps_full_fit_steps,
+            "full_update_contract_optimize": args.peps_full_contract_optimize,
         }
         solvers = {
             "exact": (solve_exact, {"max_sites": args.exact_max_sites}),

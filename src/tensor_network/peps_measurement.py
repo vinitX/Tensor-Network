@@ -32,14 +32,14 @@ class PEPSEnergyMeasurement:
         return self.energy / self.n_sites
 
 
-def _boundary_expectation(state: PEPS, terms, boundary_bond_dim: int, *, return_all=False):
+def _boundary_expectation(state: PEPS, terms, boundary_bond_dim: int, *, return_all=False, optimize="greedy"):
     return state.compute_local_expectation(
         terms,
         max_bond=int(boundary_bond_dim),
         cutoff=0.0,
         normalized=True,
         return_all=return_all,
-        contract_optimize="greedy",
+        contract_optimize=optimize,
     )
 
 
