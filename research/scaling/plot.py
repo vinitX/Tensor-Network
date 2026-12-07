@@ -1,7 +1,9 @@
 """Plot runtime and energy for the recorded Heisenberg size sweeps."""
 
+import argparse
 import csv
 import json
+from ast import literal_eval
 from collections import defaultdict
 from math import isfinite
 from pathlib import Path
@@ -12,7 +14,7 @@ import matplotlib
 matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
-from matplotlib.ticker import NullFormatter, ScalarFormatter
+from matplotlib.ticker import NullFormatter, ScalarFormatter, StrMethodFormatter
 
 
 HERE = Path(__file__).resolve().parent
@@ -171,7 +173,78 @@ def read_netket_refinements():
     return energies
 
 
-def plot_peps_wall_time(rows):
+def _read_d4_sweep_profiles(pattern, phase, expected):
+    expected = {"bond_dim": 4, "tau": 0.1, "sweeps": 4, "seed": 0} | expected
+    for path in sorted(DATA_DIR.glob(pattern)):
+        trace = read_rows(path.name)
+        if not trace or trace[-1]["phase"] not in ("result", "worker") or trace[-1]["status"] != "ok":
+            continue
+        detail = trace[0]["detail"]
+        settings = literal_eval(detail[detail.index("{"):])
+        if any(settings.get(key) != value for key, value in expected.items()):
+            continue
+        shape = (settings["rows"], settings["cols"])
+        if shape == (2, 2):
+            continue
+        sweeps = [row for row in trace if row["phase"] == phase and row["status"] == "ok"]
+        if [int(row["sweep"]) for row in sweeps] != [1, 2, 3, 4]:
+            continue
+        yield shape, settings["device"], median(float(row["seconds"]) for row in sweeps), trace
+
+
+def read_d4_simple_sweep_times():
+    expected = {"simple_update": True, "dtype": "float64"}
+    samples = defaultdict(lambda: defaultdict(list))
+    for (rows, cols), device, seconds, _ in _read_d4_sweep_profiles(
+        "d4-su-sweeps-*.csv", "su_sweep", expected,
+    ):
+        method = "peps-cuda" if device == "cuda" else "peps"
+        samples[method][rows * cols].append(seconds)
+    return {method: {size: median(times) for size, times in points.items()}
+            for method, points in samples.items()}
+
+
+def read_d4_full_sweep_times():
+    expected = {
+        "chi": 16,
+        "energy_chi": 16,
+        "dtype": "float32",
+        "energy_dtype": "float64",
+        "optimizer": "auto",
+        "energy_optimizer": "auto",
+        "serial_path_search": True,
+        "refresh": "group",
+        "fit_steps": 2,
+        "fit_rcond": 1e-5,
+        "warmup_sweeps_per_tau": 4,
+        "wall_only": True,
+    }
+    samples = defaultdict(list)
+    for shape, device, seconds, trace in _read_d4_sweep_profiles(
+        "d4-fu-rank-aware-*.csv", "fu_sweep", expected,
+    ):
+        energy = float(next((row["energy_per_spin"] for row in trace if row["phase"] == "result"), "nan"))
+        if isfinite(energy):
+            samples[shape, device].append((seconds, energy))
+
+    timings = {method: {} for method in COLD_FULL_METHODS}
+    discrepant = set()
+    for shape in sorted({key[0] for key in samples}):
+        cpu = samples.get((shape, "cpu"))
+        gpu = samples.get((shape, "cuda"))
+        n_sites = shape[0] * shape[1]
+        for method, measurements in zip(COLD_FULL_METHODS, (cpu, gpu)):
+            if measurements:
+                timings[method][n_sites] = median(time for time, _ in measurements)
+        if cpu and gpu:
+            cpu_energy = median(energy for _, energy in cpu)
+            gpu_energy = median(energy for _, energy in gpu)
+            if abs(cpu_energy - gpu_energy) > 0.001:
+                discrepant.add(n_sites)
+    return timings, discrepant
+
+
+def plot_peps_wall_time(rows, *, bond_dims=(2, 4)):
     runs = defaultdict(lambda: defaultdict(dict))
     for row in rows:
         method = row["method"]
@@ -179,7 +252,7 @@ def plot_peps_wall_time(rows):
             continue
         options = json.loads(row["options"])
         bond_dim = options["bond_dim"]
-        if bond_dim not in (2, 4) or (bond_dim == 4 and method.startswith("yastn")):
+        if bond_dim not in bond_dims or (bond_dim == 4 and method.startswith("yastn")):
             continue
         stage = row.get("stage", "size")
         if stage != "size" and (bond_dim != 4 or stage != "tune"):
@@ -188,6 +261,8 @@ def plot_peps_wall_time(rows):
             continue
         n_sites = int(row["rows"]) * int(row["cols"])
         per_sweep = bond_dim == 4
+        if per_sweep and n_sites == 4:
+            continue
         full_update = method in COLD_FULL_METHODS
         one_sweep = per_sweep and full_update and n_sites >= 18
         steps_per_tau = 1 if per_sweep and full_update else 4
@@ -207,16 +282,27 @@ def plot_peps_wall_time(rows):
             seconds = float(row["wall_seconds"])
             samples.append(seconds / sweeps if per_sweep else seconds)
 
+    d4_timings, d4_discrepant = read_d4_full_sweep_times() if 4 in bond_dims else ({}, set())
+    d4_simple_timings = read_d4_simple_sweep_times() if 4 in bond_dims else {}
+    if any(d4_timings.values()) or d4_simple_timings:
+        runs.setdefault(4, {})
     for bond_dim, methods in sorted(runs.items()):
         per_sweep = bond_dim == 4
         timings = {
             method: {size: median(samples) for size, (_, samples) in points.items()}
             for method, points in methods.items()
         }
+        optimized = per_sweep and any(d4_timings.values())
+        discrepant = d4_discrepant if optimized else set()
+        if optimized:
+            timings.update(d4_timings)
+        if per_sweep:
+            timings.update(d4_simple_timings)
+
         wall_times = [seconds for points in timings.values() for seconds in points.values()]
         low, high = min(wall_times) / 1.15, max(wall_times) * 1.15
         time_ticks = [
-            seconds for seconds in (0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500)
+            seconds for seconds in (0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500)
             if low <= seconds <= high
         ]
         fig, ax = plt.subplots(figsize=(8.8, 5.5))
@@ -226,20 +312,27 @@ def plot_peps_wall_time(rows):
             completed = sorted(timings.get(method, {}).items())
             if not completed:
                 continue
+            if optimized:
+                precision = "FP32" if method in COLD_FULL_METHODS else "FP64"
+                label = label.replace(" (", f" {precision} (")
             sizes, times = zip(*completed)
             ax.plot(sizes, times, marker=marker, linestyle=line, color=color, ms=5, lw=1.7, label=label)
+            if method in COLD_FULL_METHODS:
+                unmatched = [(size, seconds) for size, seconds in completed if size in discrepant]
+                if unmatched:
+                    ax.scatter(*zip(*unmatched), s=26, facecolors="white", edgecolors=color, marker=marker, zorder=4)
 
         ylabel = "Wall time per sweep (s)" if per_sweep else "Wall time (s)"
         ax.set(xlabel="Number of spins, N", ylabel=ylabel, xscale="log", yscale="log", ylim=(low, high))
-        sizes = sorted({size for points in methods.values() for size in points})
-        ticks = (4, 6, 9, 12, 18, 24, 30, 36, 48)
+        sizes = sorted({size for points in timings.values() for size in points})
+        ticks = (4, 6, 9, 12, 16, 18, 24, 30, 36, 48, 64, 100, 144, 256)
         if bond_dim == 2:
             ticks = (4, 6, 9, 12, 16, 20, 24, 36, 64, 100, 256, 576, 1024)
         ax.set_xticks([size for size in ticks if sizes[0] <= size <= sizes[-1]])
         ax.set_yticks(time_ticks)
         ax.xaxis.set_major_formatter(ScalarFormatter())
         ax.xaxis.set_minor_formatter(NullFormatter())
-        ax.yaxis.set_major_formatter(ScalarFormatter())
+        ax.yaxis.set_major_formatter(StrMethodFormatter("{x:g}") if per_sweep else ScalarFormatter())
         ax.yaxis.set_minor_formatter(NullFormatter())
         ax.grid(True, which="major", alpha=0.2)
         ax.spines[["top", "right"]].set_visible(False)
@@ -250,14 +343,15 @@ def plot_peps_wall_time(rows):
         )
         title = "PEPS wall time per sweep" if per_sweep else "PEPS wall time by lattice size"
         fig.suptitle(f"{title}  ·  D = {bond_dim}", y=0.96, fontsize=16, fontweight="bold")
-        fig.text(
-            0.5, 0.875, "Open Heisenberg model  ·  Float64  ·  Boundary bond cap = 16",
-            ha="center", fontsize=10,
-        )
-        # if per_sweep:
-        #     caption = "SU wall time ÷ 16. FU wall time ÷ 4 below 18 spins. Measured FU sweeps from 18 spins."
-        # else:
-        #     caption = "16 sweeps per run. Points show the median of matching completed runs."
+        subtitle = "Open Heisenberg model  ·  Float64  ·  Boundary bond cap = 16"
+        if optimized:
+            subtitle = "Open Heisenberg model  ·  Median of 4 sweeps" if d4_simple_timings else (
+                "Open Heisenberg model  ·  FU median of 4 sweeps"
+            )
+        fig.text(0.5, 0.875, subtitle, ha="center", fontsize=10)
+        if discrepant:
+            fig.text(0.5, 0.095, "Open FU markers indicate a CPU–GPU energy gap > 0.001 per spin.",
+                     ha="center", fontsize=9)
         fig.subplots_adjust(left=0.11, right=0.97, bottom=0.24, top=0.82)
         fig.savefig(HERE / f"peps-wall-time-d{bond_dim}.png", dpi=180)
         plt.close(fig)
@@ -382,6 +476,13 @@ def plot_size_and_energy(rows, *, timing_rows=(), netket_refinements=None):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--peps-wall-time-d4", action="store_true", help="redraw only the D = 4 PEPS timing plot")
+    args = parser.parse_args()
+    if args.peps_wall_time_d4 and any(read_d4_full_sweep_times()[0].values()):
+        plot_peps_wall_time(read_rows("peps-d4-wall.csv", optional=True), bond_dims=(4,))
+        return
+
     cpu_rows = read_rows("cpu.csv", optional=True) + read_rows("large.csv", optional=True)
     peps_rows = read_rows("peps-300s.csv", optional=True)
     cuda_rows = read_rows("cuda-extended.csv", optional=True) + read_rows("cuda.csv", optional=True)
@@ -442,10 +543,11 @@ def main():
     if tuned_timing_methods:
         timing_rows = [row for row in timing_rows if row["method"] not in tuned_timing_methods] + timed_tuned_rows
     timing_rows += [row for row in d3_rows if row.get("update_seconds_estimate")]
-    plot_size_and_energy(
-        energy_rows,
-        timing_rows=timing_rows, netket_refinements=read_netket_refinements(),
-    )
+    if not args.peps_wall_time_d4:
+        plot_size_and_energy(
+            energy_rows,
+            timing_rows=timing_rows, netket_refinements=read_netket_refinements(),
+        )
     wall_time_rows = [
         row
         for name in (
@@ -464,7 +566,10 @@ def main():
         for row in read_rows(path.name)
     ]
     wall_time_rows += read_rows("peps-full-d4-one-sweep.csv", optional=True)
-    plot_peps_wall_time(d4_wall_rows + wall_time_rows + peps_rows + cuda_rows + cpu_rows)
+    plot_peps_wall_time(
+        d4_wall_rows + wall_time_rows + peps_rows + cuda_rows + cpu_rows,
+        bond_dims=(4,) if args.peps_wall_time_d4 else (2, 4),
+    )
 
 
 if __name__ == "__main__":

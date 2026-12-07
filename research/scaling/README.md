@@ -367,7 +367,30 @@ python research/scaling/netket_continue.py --resume research/scaling/data/netket
 
 ![CPU and GPU PEPS wall time per sweep versus number of spins at D = 4](peps-wall-time-d4.png)
 
-Both plots use completed FP64 runs with boundary bond cap 16 and medians for matching runs. At D = 2, wall time covers all 16 sweeps. At D = 4, the plot divides SU wall time by 16 and FU wall time by four below 18 spins. From 18 spins, it uses the measured one-sweep FU runs at τ = 0.3. Full Update starts from seeded random tensors and uses environment cap 16, per-gate environment refresh, and up to four local fit iterations per gate. Wall time includes worker startup and final measurements. Dividing a multi-sweep run spreads those overheads across sweeps, while a measured one-sweep run includes them in full. [D = 2 SU and NTU data](data/peps-300s.csv) · [D = 4 SU data](data/peps-d4-wall.csv) · [GPU FU at D = 2](data/peps-full-cuda-d2.csv) · [Four-sweep FU at D = 4](data/peps-full-d4-four-sweeps.csv) · [One-sweep FU at D = 4](data/peps-full-d4-one-sweep.csv)
+The D = 2 plot reports end-to-end FP64 wall time for 16 sweeps, with medians for matching completed runs and a boundary bond cap of 16. The D = 4 plot starts at 3×2. Its Simple Update lines show the median of four FP64 sweeps at τ = 0.1 from a seeded random PEPS. The timer covers evolution from 3×2 through 10×10, with a 6×8 SU point at 48 spins. Startup and device transfer are timed separately. The SU benchmark ends after evolution. [D = 2 SU and NTU data](data/peps-300s.csv) · [GPU FU at D = 2](data/peps-full-cuda-d2.csv)
+
+On 10×10, the SU median was 0.313 s per sweep on CPU and 2.52 s on the RTX. CPU was faster on all 11 SU lattices in this run. [10×10 SU CPU trace](data/d4-su-sweeps-ac-10x10-cpu.csv) · [10×10 SU GPU trace](data/d4-su-sweeps-ac-10x10-cuda.csv)
+
+The D = 4 Full Update lines show the median of all four timed sweeps at each size. When a configuration has repeats, the plot uses the median of its per-run values. The CPU and GPU timing runs were taken on AC power.
+
+Both devices use the same 16-sweep CPU SU warm-up, grouped environment refresh, τ = 0.1, two local fit iterations per gate, a bond cap of 16 for the environment, and in-process `auto` contraction-path search. Evolution uses FP32 and the final energy is evaluated in FP64 with a boundary bond cap of 16. The sweep timer covers FU computation, including the first sweep's path planning. Subsequent sweeps reuse cached paths where possible. SU warm-up, worker startup, GPU transfer, and final energy evaluation are timed separately. CPU evolution uses NumPy on the Core i9-13900HX with four BLAS threads. GPU evolution uses Torch on the RTX 4080 Laptop GPU.
+
+The plotted FU runs use a Hermitian pseudoinverse with a relative eigenvalue-magnitude cutoff of 10⁻⁵ in each local fit. On 4×4, it completed all four GPU sweeps after the native FP32 fit failed. Open FU markers flag CPU–GPU energy gaps above 0.001 per spin. The native trials and plotted traces are in `data/d4-fu-wall-*.csv` and `data/d4-fu-rank-aware-*.csv`. Regenerate the figure with `python research/scaling/plot.py --peps-wall-time-d4`.
+
+The matched 3×4 CPU FP64 control changed only the contraction optimizer. The median was 3.38 s per sweep with greedy paths and 3.12 s with `auto`. Both measured −0.37881122 per spin. The CPU native FP32 trial measured 3.14 s per sweep and −0.31344601 per spin. [Greedy CPU control](data/d4-fu-control-3x4-cpu-greedy-float64.csv) · [Auto CPU control](data/d4-fu-control-3x4-cpu-auto-float64.csv) · [Native FP32 CPU trial](data/d4-fu-wall-3x4-cpu-auto-float32.csv)
+
+On 4×4, the rank-aware CPU precision control measured 12.20 s per sweep and −0.067142 per spin in FP64, compared with 13.23 s and −0.027562 per spin in FP32. [4×4 FP64 CPU control](data/d4-fu-rank-control-4x4-cpu-auto-float64.csv) · [4×4 FP32 CPU trace](data/d4-fu-rank-aware-4x4-cpu-auto-float32.csv)
+
+The FU timing curves cross between 3×3 and 3×4. On 8×8, the four-sweep median was 41.42 s on the RTX and 147.16 s on CPU, a 3.55× GPU speedup. The final energies differ by 0.02718 per spin. [8×8 CPU trace](data/d4-fu-rank-aware-k4-ac-8x8-cpu-auto-float32.csv) · [8×8 GPU trace](data/d4-fu-rank-aware-k4-ac-8x8-cuda-auto-float32.csv)
+
+On 10×10, the four-sweep median was 66.21 s on the RTX and 252.00 s on CPU, a 3.81× GPU speedup. Sweeps 2–4 ranged from 63.96 to 66.99 s on the RTX and from 250.02 to 252.62 s on CPU. The final energies were −0.234414 and −0.257761 per spin on CPU and GPU, respectively. [10×10 CPU trace](data/d4-fu-rank-aware-k4-ac-10x10-cpu-auto-float32.csv) · [10×10 GPU trace](data/d4-fu-rank-aware-k4-ac-10x10-cuda-auto-float32.csv)
+
+```sh
+python research/scaling/profile_full_update.py --device cuda --rows 10 --cols 10 --sweeps 4 --dtype float32 --energy-dtype float64 --optimizer auto --energy-optimizer auto --serial-path-search --fit-rcond 1e-5 --wall-only --output research/scaling/data/d4-fu-rank-aware-10x10-cuda-repeat.csv
+python research/scaling/profile_full_update.py --simple-update --device cuda --rows 10 --cols 10 --sweeps 4 --output research/scaling/data/d4-su-sweeps-10x10-cuda-repeat.csv
+```
+
+Use `--device cpu` and a separate output file for the CPU trace.
 
 The D = 2 CPU Full Update curve combines the original and extended size sweeps with measurements at 2×2 and 3×3. [CPU sweep](data/cpu.csv) · [Extended size sweep](data/size-300s.csv) · [D = 2 timings](data/peps-full-cpu-d2.csv)
 
@@ -375,7 +398,7 @@ At D = 2, Full Update took 25.25 s on CPU and 108.16 s on the RTX at 4×4. The R
 
 At D = 2, CPU was faster at every matched lattice for Simple Update and NTU. At the largest matched sizes, Quimb Simple Update took 43.62 s on CPU and 224.02 s on the RTX at 24×24. YASTN NTU took 5.71 s on CPU and 153.99 s on the RTX at 3×2.
 
-At D = 4, Quimb Simple Update completed six CPU and RTX pairs on width-three strips through 3×16. Wall time was 10.15 s on CPU and 32.31 s on the RTX at 3×16, with 7.74 s and 26.29 s respectively in the solver. The 4×4 run hit the 4 GiB budget on both devices during the solve. [D = 4 timings](data/peps-d4-wall.csv)
+In the earlier D = 4 end-to-end benchmark, Quimb Simple Update completed six CPU and RTX pairs on width-three strips through 3×16. Wall time was 10.15 s on CPU and 32.31 s on the RTX at 3×16, with 7.74 s and 26.29 s respectively in the solver. The 4×4 run hit the 4 GiB budget on both devices during the solve. [Earlier D = 4 timings](data/peps-d4-wall.csv)
 
 Quimb Simple Update used the same initial state, D = 2, boundary bond cap 16, and four sweeps per time step for each CPU and CUDA pair. Across all matched FP64 runs, energy per site agreed within 2 × 10⁻¹¹ and measured Néel m² within 3 × 10⁻¹¹. [CUDA sweep](data/cuda.csv)
 
